@@ -178,7 +178,13 @@ func writeAccount(path string, acc accountFile, servers map[string]json.RawMessa
 	if err != nil {
 		return fmt.Errorf("encode %s for %s: %w", serversKey, path, err)
 	}
-	data, err := renderObject(withMember(acc.members, serversKey, val))
+	return writeMembers(path, withMember(acc.members, serversKey, val), acc.stamp)
+}
+
+// writeMembers replaces the account file at path, unless it changed since
+// it was read at stamp.
+func writeMembers(path string, members []member, stamp fileStamp) error {
+	data, err := renderObject(members)
 	if err != nil {
 		return fmt.Errorf("encode %s: %w", path, err)
 	}
@@ -187,7 +193,7 @@ func writeAccount(path string, acc accountFile, servers map[string]json.RawMessa
 		if err != nil {
 			return err
 		}
-		if !cur.equal(acc.stamp) {
+		if !cur.equal(stamp) {
 			return fmt.Errorf("%w: %s", ErrAccountChanged, path)
 		}
 		return nil

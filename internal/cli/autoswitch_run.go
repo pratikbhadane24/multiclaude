@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/pratikbhadane24/multiclaude/internal/autoswitch"
 	"github.com/pratikbhadane24/multiclaude/internal/config"
 	"github.com/pratikbhadane24/multiclaude/internal/handoff"
+	"github.com/pratikbhadane24/multiclaude/internal/mcp"
 	"github.com/pratikbhadane24/multiclaude/internal/registry"
 	"github.com/pratikbhadane24/multiclaude/internal/status"
 )
@@ -86,6 +88,26 @@ func latestIn(a *App, acct registry.Account, cwd string) (string, error) {
 	return s.ID, nil
 }
 
+// carryTrust makes to trust folder cwd when from does, so a chat that moves
+// between them is not stopped by Claude Code's "Trust this folder?". Main's
+// own .claude.json is never written, so there the question can still come up.
+func (a *App) carryTrust(out io.Writer, from, to registry.Account, cwd string) {
+	if to.IsMain() || from.Name == to.Name {
+		return
+	}
+	fromJSON := a.Paths.ClaudeJSON
+	if !from.IsMain() {
+		fromJSON = filepath.Join(from.Dir, ".claude.json")
+	}
+	done, err := mcp.CarryTrust(a.Paths, fromJSON, to.Dir, cwd)
+	switch {
+	case err != nil:
+		fmt.Fprintf(out, "ccm: warning: could not check that %s trusts this folder: %v\n", to.Name, err)
+	case done:
+		fmt.Fprintf(out, "ccm: %s now trusts %s, as %s does\n", to.Name, cwd, from.Name)
+	}
+}
+
 // autoSwitchDeps wires the supervisor to the usage cache, the config's args
 // and the real claude binary, launched with env (credential variables
 // already removed) and followed by watch.
@@ -104,8 +126,10 @@ func (a *App) autoSwitchDeps(cfg config.Config, cwd string, env []string, watch 
 		return autoswitch.SessionOfPid(handoff.ConfigDir(a.Paths, acct), pid)
 	}
 	type starter func(bin string, args, env []string) (autoswitch.Proc, error)
+	var last registry.Account // the account claude last ran on
 	launch := func(acct registry.Account, args []string, start starter) (autoswitch.Proc, error) {
 		watch.stop()
+		last = acct
 		proc, err := start(auth.Binary(a.Paths), args, auth.Env(acct, env))
 		if err == nil {
 			watch.follow(acct, args, proc)
@@ -116,6 +140,7 @@ func (a *App) autoSwitchDeps(cfg config.Config, cwd string, env []string, watch 
 		return launch(acct, args, a.startProc)
 	}
 	d.StartRelaunch = func(acct registry.Account, args []string) (autoswitch.Proc, error) {
+		a.carryTrust(d.Err, last, acct, cwd)
 		return launch(acct, args, func(bin string, args, env []string) (autoswitch.Proc, error) {
 			return a.startRelaunch(bin, args, env, log, acct.Name)
 		})

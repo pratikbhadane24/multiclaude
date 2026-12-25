@@ -17,6 +17,7 @@ import (
 	"github.com/pratikbhadane24/multiclaude/internal/consts"
 	dashboard "github.com/pratikbhadane24/multiclaude/internal/dash"
 	"github.com/pratikbhadane24/multiclaude/internal/handoff"
+	"github.com/pratikbhadane24/multiclaude/internal/registry"
 	"github.com/pratikbhadane24/multiclaude/internal/status"
 )
 
@@ -271,5 +272,44 @@ func TestDashCollectReportsAutoSwitch(t *testing.T) {
 
 	if !snap.AutoSwitch {
 		t.Fatal("AutoSwitch not reported")
+	}
+}
+
+func TestAutoSwitchCarriesFolderTrust(t *testing.T) {
+	const cwd = "/Users/x/Work/app"
+	for name, c := range map[string]struct {
+		mainJSON string
+		want     bool
+	}{
+		"trusted by the account left":     {`{"projects":{"/Users/x/Work":{"hasTrustDialogAccepted":true}}}`, true},
+		"not trusted by the account left": {`{"projects":{}}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newCLI(t, "")
+			mustWrite(t, e.p.ClaudeJSON, c.mainJSON)
+			accts, err := registry.Load(e.p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			work, _ := registry.Find(accts, "work")
+			rec := &procRecorder{}
+			e.app.StartProc = rec.start
+			d := e.app.autoSwitchDeps(config.Config{}, cwd, nil, e.app.newChatWatcher(cwd))
+
+			if _, err := d.Start(registry.Account{Name: consts.MainName}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := d.StartRelaunch(work, nil); err != nil {
+				t.Fatal(err)
+			}
+
+			data, _ := os.ReadFile(filepath.Join(e.workDir, ".claude.json"))
+			if got := strings.Contains(string(data), `"hasTrustDialogAccepted": true`); got != c.want {
+				t.Fatalf("trusted=%v\n%s", got, data)
+			}
+			if got := strings.Contains(e.err.String(), "work now trusts "+cwd+", as main does"); got != c.want {
+				t.Fatalf("err=%q", e.err)
+			}
+		})
 	}
 }

@@ -17,6 +17,8 @@ Notable changes to multiclaude. The format follows [Keep a Changelog](https://ke
 
 ### Fixed
 
+- A chat that moved to an account that had never opened its folder stopped at "Trust this folder?". Auto-switch now carries trust in that folder over from the account it leaves.
+- Text in a chat that looks like Claude Code's account dialog can no longer make auto-switch type keys.
 - Auto-switch got stuck on Claude Code's "This session belongs to another account" dialog when claude was slow to redraw: it pressed keys too early and chose Exit or Go Back. It now waits for each key to show on screen.
 - Auto-switch skipped accounts that had reset, took the first account after a wait instead of the best one, trusted old usage numbers, and gave up on an expired login. It now checks its choice and moves on to the next account.
 - An account whose payment is past due is skipped for 6 hours and shown as `payment due`, instead of ending the chat.
