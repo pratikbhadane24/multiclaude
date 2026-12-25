@@ -45,6 +45,8 @@ const (
 	keyEnter = "\r"
 	// selMark is the highlight in front of the chosen option.
 	selMark = "❯"
+	// gateFooter starts the last line of the dialogs, squashed.
+	gateFooter = "entertoconfirm"
 )
 
 // accountDialogs are the dialogs in the order claude shows them ("Go Back"
@@ -206,57 +208,48 @@ func (g *accountGate) choose(now time.Time, still time.Duration) string {
 	return key
 }
 
-// viewOf finds the dialog on screen. The later dialog wins while both titles
-// show (claude redraws piecemeal); a dialog without all its options, one of
-// them highlighted, is not up yet (or only quoted in the conversation).
+// viewOf finds the dialog on screen. Claude draws what has the focus at the
+// bottom, so only a dialog that reaches down to the last line counts: the
+// same words further up are part of the conversation, and a key typed for
+// them would answer something else.
 func viewOf(lines []string) gateView {
-	for i := len(accountDialogs) - 1; i >= 0; i-- {
-		d := accountDialogs[i]
-		if !hasLine(lines, d.title) || !allShown(lines, d.options) {
-			continue
-		}
-		if option, ok := selected(lines, d.options); ok {
+	for i, d := range accountDialogs {
+		if option, ok := d.highlighted(lines); ok {
 			return gateView{dialog: i, option: option}
 		}
 	}
 	return gateView{dialog: noDialog}
 }
 
-// allShown reports whether every option starts a line.
-func allShown(lines, options []string) bool {
-	mark := squash(selMark)
-	for _, o := range options {
-		if !slices.ContainsFunc(lines, func(l string) bool { return strings.HasPrefix(strings.TrimPrefix(l, mark), o) }) {
-			return false
+// highlighted is the chosen option of d; ok is false unless the screen ends
+// with d as claude draws it: its title, its options in order with the only
+// highlight among them, and the footer on the last line.
+func (d gateDialog) highlighted(lines []string) (option string, ok bool) {
+	lines = slices.DeleteFunc(slices.Clone(lines), func(l string) bool { return l == "" })
+	start := -1
+	for i, l := range lines {
+		if strings.HasPrefix(l, d.title) {
+			start = i
 		}
 	}
-	return true
-}
-
-// selected is the highlighted option among options, if one is.
-func selected(lines, options []string) (string, bool) {
+	if start < 0 || !strings.HasPrefix(lines[len(lines)-1], gateFooter) {
+		return "", false
+	}
 	mark := squash(selMark)
-	for _, l := range lines {
-		rest, ok := strings.CutPrefix(l, mark)
-		if !ok {
-			continue
+	marks, next := 0, 0
+	for _, l := range lines[start+1:] {
+		rest, marked := strings.CutPrefix(l, mark)
+		if marked {
+			marks++
 		}
-		for _, o := range options {
-			if strings.HasPrefix(rest, o) {
-				return o, true
+		if next < len(d.options) && strings.HasPrefix(rest, d.options[next]) {
+			if marked {
+				option = d.options[next]
 			}
+			next++
 		}
 	}
-	return "", false
-}
-
-func hasLine(lines []string, sub string) bool {
-	for _, l := range lines {
-		if strings.Contains(l, sub) {
-			return true
-		}
-	}
-	return false
+	return option, option != "" && marks == 1 && next == len(d.options)
 }
 
 func squashLines(lines []string) []string {

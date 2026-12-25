@@ -78,10 +78,10 @@ func (r *gateRun) show(out []byte, d time.Duration) string {
 }
 
 const (
-	drawExit   = "\x1b[2J\x1b[1;1HThis session belongs to another account\x1b[3;1H❯ Exit Claude Code\x1b[4;1H  Change login\x1b[5;1H  Copy to a@example.com and continue"
+	drawExit   = "\x1b[2J\x1b[1;1HThis session belongs to another account\x1b[3;1H❯ Exit Claude Code\x1b[4;1H  Change login\x1b[5;1H  Copy to a@example.com and continue\x1b[7;1H  enter to confirm · esc to exit"
 	drawChange = "\x1b[3;1H \x1b[4;1H❯\x1b[5;1H "
 	drawCopy   = "\x1b[3;1H \x1b[4;1H \x1b[5;1H❯"
-	drawGoBack = "\x1b[2J\x1b[1;1HCopy this session to a@example.com?\x1b[3;1H  Continue\x1b[4;1H❯ Go Back"
+	drawGoBack = "\x1b[2J\x1b[1;1HCopy this session to a@example.com?\x1b[3;1H  Continue\x1b[4;1H❯ Go Back\x1b[6;1H  enter to confirm · esc to cancel"
 	drawCont   = "\x1b[3;1H❯\x1b[4;1H "
 )
 
@@ -197,13 +197,25 @@ func TestScreenErasesCharacters(t *testing.T) {
 	}
 }
 
-// A chat about ccm itself can hold the dialog's words, with a prompt below
-// that starts like one of its options.
-func TestViewOfIgnoresAChatThatQuotesTheDialog(t *testing.T) {
-	for _, prompt := range []string{"Continue where you left off.", "continue"} {
-		lines := squashLines([]string{"● It asks: Copy this session to b@example.com?", "", "❯ " + prompt, "● Working"})
-		if v := viewOf(lines); v.dialog != noDialog {
-			t.Errorf("%q: view %+v", prompt, v)
+// What a chat shows can hold the dialog's words, by chance or on purpose. The
+// keys would then go to whatever really has the focus, which claude draws at
+// the bottom of the screen with a highlight of its own.
+func TestViewOfIgnoresTheDialogQuotedInAChat(t *testing.T) {
+	quoted := []string{"  Copy this session to b@example.com?", "", "❯ Continue", "  Go Back", "", "  enter to confirm · esc to cancel"}
+	inOrder := func(last ...string) []string { return append(append([]string{}, quoted...), last...) }
+	for name, lines := range map[string][]string{
+		"prompt that starts like an option": {"● It asks: Copy this session to b@example.com?", "", "❯ Continue where you left off.", "● Working"},
+		"whole dialog above the prompt box": inOrder("────", "❯ ", "────", "  ⏵⏵ auto mode on"),
+		"whole dialog above another dialog": inOrder("Do you want to proceed?", "❯ 1. Yes", "  2. No", "  enter to confirm · esc to cancel"),
+		"text below the footer":             inOrder("● Working"),
+		"options in the wrong order":        {"  Copy this session to b@example.com?", "  Go Back", "❯ Continue", "  enter to confirm · esc to cancel"},
+		"title inside a sentence":           {"● Copy this session to b@example.com?", "❯ Continue", "  Go Back", "  enter to confirm · esc to cancel"},
+	} {
+		if v := viewOf(squashLines(lines)); v.dialog != noDialog {
+			t.Errorf("%s: view %+v", name, v)
 		}
+	}
+	if v := viewOf(squashLines(quoted)); v != (gateView{dialog: 1, option: "continue"}) {
+		t.Errorf("the dialog itself: view %+v", v)
 	}
 }

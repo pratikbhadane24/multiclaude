@@ -107,6 +107,7 @@ func drawFakeDialog(d fakeDialog) {
 		}
 		fmt.Fprintf(&b, "\x1b[%d;3H%s\x1b[5G%s", i+3, mark, strings.ReplaceAll(o, " ", "\x1b[1C"))
 	}
+	fmt.Fprintf(&b, "\x1b[%d;3Henter to confirm · esc to exit", len(d.options)+4)
 	os.Stdout.WriteString(b.String())
 }
 
