@@ -131,13 +131,14 @@ if not second:
     print("  no resumed run of session %s on another account; runs: %s" %
           (sid, [(r["account"], r["session_id"], r.get("resume")) for r in runs])); sys.exit(1)
 b = second[0]
+PROMPT = "Continue where you left off."
 if mode == "interactive":
-    ok = any(x.startswith("[ccm]") for x in b["argv"])
+    ok = PROMPT in b["argv"]
 else:
-    ok = any(r.get("event") == "user_message" and r["pid"] == b["pid"] and r["text"].startswith("[ccm]") for r in rows)
+    ok = any(r.get("event") == "user_message" and r["pid"] == b["pid"] and r["text"] == PROMPT for r in rows)
 if not ok:
-    print("  resume prompt starting with [ccm] not delivered to %s (argv %s)" % (b["account"], b["argv"])); sys.exit(1)
-print("  switched %s -> %s, resumed %s, [ccm] prompt delivered" % (first, b["account"], sid))
+    print("  resume prompt not delivered to %s (argv %s)" % (b["account"], b["argv"])); sys.exit(1)
+print("  switched %s -> %s, resumed %s, resume prompt delivered" % (first, b["account"], sid))
 PY
 }
 

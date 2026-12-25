@@ -12,6 +12,7 @@ import (
 	"github.com/pratikbhadane24/multiclaude/internal/config"
 	"github.com/pratikbhadane24/multiclaude/internal/handoff"
 	"github.com/pratikbhadane24/multiclaude/internal/registry"
+	"github.com/pratikbhadane24/multiclaude/internal/status"
 )
 
 // startProc starts claude for the auto-switch supervisor (a fake in tests).
@@ -19,7 +20,20 @@ func (a *App) startProc(bin string, args, env []string) (autoswitch.Proc, error)
 	if a.StartProc != nil {
 		return a.StartProc(bin, args, env)
 	}
-	return autoswitch.StartProcess(autoswitch.OSStdio(), bin, args, env)
+	return autoswitch.StartProcess(autoswitch.OSStdio(), bin, a.withTitleHook(args), env)
+}
+
+// startRelaunch starts claude for an auto-switch relaunch, answering Claude
+// Code's account dialog (a fake in tests, like startProc).
+func (a *App) startRelaunch(bin string, args, env []string, log autoswitch.EventLog, name string) (autoswitch.Proc, error) {
+	if a.StartProc != nil {
+		return a.StartProc(bin, args, env)
+	}
+	return autoswitch.StartGated(autoswitch.OSStdio(), bin, a.withTitleHook(args), env, func(what string) {
+		// claude is on screen now, so a failing log has nowhere to be
+		// reported; Tee has already warned about it before the relaunch.
+		_ = log.Printf("ccm: %s: %s", name, what)
+	})
 }
 
 // runSupervised runs claude as acct under the auto-switch supervisor when
@@ -45,7 +59,9 @@ func (a *App) runSupervised(ctx context.Context, acct registry.Account, typed []
 	if len(removed) > 0 {
 		a.warnf("auto-switch: not passing %s to claude, so each account uses its own login", strings.Join(removed, ", "))
 	}
-	return autoswitch.Run(ctx, a.autoSwitchDeps(cfg, cwd, env), acct, args, id), true
+	watch := a.newChatWatcher(cwd)
+	defer func() { watch.stop() }()
+	return autoswitch.Run(ctx, a.autoSwitchDeps(cfg, cwd, env, watch), acct, args, id), true
 }
 
 // realWd is the working directory with symlinks resolved, as claude's own
@@ -72,21 +88,37 @@ func latestIn(a *App, acct registry.Account, cwd string) (string, error) {
 
 // autoSwitchDeps wires the supervisor to the usage cache, the config's args
 // and the real claude binary, launched with env (credential variables
-// already removed).
-func (a *App) autoSwitchDeps(cfg config.Config, cwd string, env []string) autoswitch.Deps {
+// already removed) and followed by watch.
+func (a *App) autoSwitchDeps(cfg config.Config, cwd string, env []string, watch *chatWatcher) autoswitch.Deps {
 	d := autoswitch.NewDeps(a.Paths)
-	d.Now, d.Err, d.PromptOverride = a.Now, a.Err, cfg.AutoSwitchPrompt
+	log := autoswitch.EventLog{Path: filepath.Join(a.Paths.AccountsRoot, "logs", "auto-switch.log")}
+	d.Now, d.Err, d.PromptOverride = a.Now, log.Tee(a.Err), cfg.AutoSwitchPrompt
+	d.Confirm = autoswitch.ConfirmWith(status.Confirmer{Paths: a.Paths, Fetch: a.fetcher().Fetch, Now: a.Now, HasLogin: a.hasLogin})
 	d.ProjectDir = func(acct registry.Account) string {
 		return autoswitch.ProjectDir(handoff.ConfigDir(a.Paths, acct), cwd)
 	}
 	d.RelaunchArgs = func(acct registry.Account, id, prompt string) []string {
-		return autoswitch.RelaunchArgs(config.MergedArgs(cfg, acct.Name, nil), id, prompt)
+		return autoswitch.RelaunchArgs(config.MergedArgs(cfg, acct.Name, nil), id, a.chatTitle(cwd, id), prompt)
 	}
 	d.SessionOf = func(acct registry.Account, pid int) (string, bool) {
 		return autoswitch.SessionOfPid(handoff.ConfigDir(a.Paths, acct), pid)
 	}
+	type starter func(bin string, args, env []string) (autoswitch.Proc, error)
+	launch := func(acct registry.Account, args []string, start starter) (autoswitch.Proc, error) {
+		watch.stop()
+		proc, err := start(auth.Binary(a.Paths), args, auth.Env(acct, env))
+		if err == nil {
+			watch.follow(acct, args, proc)
+		}
+		return proc, err
+	}
 	d.Start = func(acct registry.Account, args []string) (autoswitch.Proc, error) {
-		return a.startProc(auth.Binary(a.Paths), args, auth.Env(acct, env))
+		return launch(acct, args, a.startProc)
+	}
+	d.StartRelaunch = func(acct registry.Account, args []string) (autoswitch.Proc, error) {
+		return launch(acct, args, func(bin string, args, env []string) (autoswitch.Proc, error) {
+			return a.startRelaunch(bin, args, env, log, acct.Name)
+		})
 	}
 	return d
 }

@@ -11,6 +11,11 @@ import (
 // read under the cache lock and keeps an active mark unless the new data was
 // fetched by a request that STARTED after the mark: usage fetched before the
 // limit hit must never make a just-limited account look free.
+//
+// A login mark (MarkLoggedOut) is a logged-out entry with MarkedAt set. It
+// has no end time: only a successful fetch started after it (the login works
+// again), or a fetch finding no login at all, replaces it. A failed fetch
+// (HTTP 401, rate limited, timeout) proves nothing and keeps it.
 
 // stampMark returns e with MarkedAt set to at.
 func stampMark(e CacheAccount, at time.Time) CacheAccount {
@@ -49,6 +54,25 @@ func markActive(e CacheAccount, now time.Time) bool {
 		subWindowLimited(e.SevenDayOpus, now) || subWindowLimited(e.SevenDaySonnet, now)
 }
 
+// loginMarked reports whether e carries a login mark.
+func loginMarked(e CacheAccount) bool {
+	return e.MarkedAt != nil && e.State == string(usage.StateLoggedOut)
+}
+
+// mergeLoginMark is the entry for a fetch result next on top of the login
+// mark cur: cur's mark with next's backoff, unless the fetch proved the login.
+func mergeLoginMark(next, cur CacheAccount, res usage.AccountUsage, started time.Time) CacheAccount {
+	if res.State == usage.StateAPIError {
+		out := next
+		out.State, out.MarkedAt = cur.State, cur.MarkedAt
+		return out
+	}
+	if started.After(*cur.MarkedAt) {
+		return withoutMark(next)
+	}
+	return cur
+}
+
 // withoutMark returns e with an expired (or any) mark stamp removed.
 func withoutMark(e CacheAccount) CacheAccount {
 	out := e
@@ -85,6 +109,8 @@ func mergeFetch(cur CacheAccount, name string, res usage.AccountUsage, started t
 	switch {
 	case res.State == usage.StateLoggedOut:
 		return next
+	case loginMarked(cur):
+		return mergeLoginMark(next, cur, res, started)
 	case !markActive(cur, started):
 		return withoutMark(next)
 	case started.After(*cur.MarkedAt):
@@ -96,8 +122,12 @@ func mergeFetch(cur CacheAccount, name string, res usage.AccountUsage, started t
 
 // mergeSnapshot is the entry WriteCache writes for a snapshot row: fresh
 // display data with old's fetch state, never dropping old's active mark
-// (snapshot rows may predate it).
+// (snapshot rows may predate it). Fetches write their own results, so a login
+// mark still in old is newer than whatever the row says.
 func mergeSnapshot(fresh, old CacheAccount, now time.Time) CacheAccount {
+	if loginMarked(old) {
+		return old
+	}
 	out := carryFetchState(fresh, old)
 	if !markActive(old, now) {
 		return withoutMark(out)

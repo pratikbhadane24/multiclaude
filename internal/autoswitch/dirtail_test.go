@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -183,5 +184,35 @@ func TestSessionOfPidReadsClaudeSessionFile(t *testing.T) {
 		if id, ok := SessionOfPid(cfg, pid); ok {
 			t.Fatalf("pid %d: got %q, want unknown", pid, id)
 		}
+	}
+}
+
+func TestDirTailReportsRefusedLoginOnce(t *testing.T) {
+	// Arrange: the copied history holds an old refusal.
+	dir := t.TempDir()
+	refused := func(at time.Time) string {
+		return strings.Replace(stampedErr(at), "rate_limit", "authentication_failed", 1) + "\n"
+	}
+	ch, _ := startDirWatch(t, dir, idA)
+
+	// Act
+	lines := refused(time.Now().Add(-time.Hour)) + refused(time.Now().Add(time.Second))
+	if err := os.WriteFile(jsonlPath(dir, idA), []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Assert
+	select {
+	case l := <-ch:
+		if !l.LoginRefused || l.Session != idA {
+			t.Fatalf("got %+v", l)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("refused login not reported")
+	}
+	select {
+	case l := <-ch:
+		t.Fatalf("history reported too: %+v", l)
+	case <-time.After(10 * testPoll):
 	}
 }

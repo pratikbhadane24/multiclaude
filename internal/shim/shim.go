@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/pratikbhadane24/multiclaude/internal/chats"
 	"github.com/pratikbhadane24/multiclaude/internal/config"
 	"github.com/pratikbhadane24/multiclaude/internal/links"
 	"github.com/pratikbhadane24/multiclaude/internal/mcp"
@@ -54,6 +56,7 @@ func Main(args []string, env []string, deps Deps) error {
 	if dir, ok := accountDir(env, p); ok {
 		prepareAccount(p, dir, deps)
 	}
+	recallChat(p, args, deps.Stderr)
 	if err := checkNotSelf(p, deps.Self); err != nil {
 		return err
 	}
@@ -69,6 +72,21 @@ func Main(args []string, env []string, deps Deps) error {
 		return fmt.Errorf("exec %s: %w", p.RealClaude, err)
 	}
 	return nil
+}
+
+// recallChat brings back the conversation args resume when tidying archived
+// it. Claude reports one that cannot be found itself.
+func recallChat(p paths.Paths, args []string, stderr io.Writer) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return
+	}
+	if real, err := filepath.EvalSymlinks(cwd); err == nil {
+		cwd = real
+	}
+	if err := chats.RecallFor(p, cwd, args); err != nil {
+		warn(stderr, "bring the chat back: %v", err)
+	}
 }
 
 // withDefaultArgs prepends ccm's default and per-account args, as

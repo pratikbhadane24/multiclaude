@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/pratikbhadane24/multiclaude/internal/registry"
+	"github.com/pratikbhadane24/multiclaude/internal/status"
 )
 
 // longWaits drops the signal-grace waits, leaving switch gaps and reset waits.
@@ -47,7 +48,7 @@ func TestRunBacksOffWhenResetAccountHitsAgainQuickly(t *testing.T) {
 	code := Run(context.Background(), h.deps(), acct("a"), nil, sid)
 
 	// Assert
-	want := []time.Duration{ResetSlack, 15 * time.Minute, 30 * time.Minute, time.Hour, time.Hour}
+	want := []time.Duration{status.ResetGrace, 15 * time.Minute, 30 * time.Minute, time.Hour, time.Hour}
 	if code != 0 || fmt.Sprint(longWaits(h.waits)) != fmt.Sprint(want) {
 		t.Fatalf("code=%d waits=%v", code, longWaits(h.waits))
 	}
@@ -63,7 +64,7 @@ func TestRunBackoffRestartsAfterALongRun(t *testing.T) {
 
 	Run(context.Background(), h.deps(), acct("a"), nil, sid)
 
-	want := []time.Duration{ResetSlack, ResetSlack, 15 * time.Minute}
+	want := []time.Duration{status.ResetGrace, status.ResetGrace, 15 * time.Minute}
 	if fmt.Sprint(longWaits(h.waits)) != fmt.Sprint(want) {
 		t.Fatalf("waits=%v", longWaits(h.waits))
 	}

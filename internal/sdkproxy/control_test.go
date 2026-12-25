@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pratikbhadane24/multiclaude/internal/consts"
 	"github.com/pratikbhadane24/multiclaude/internal/registry"
 )
 
@@ -36,7 +37,7 @@ func TestUnansweredStateRequestIsReplayedAndAnswered(t *testing.T) {
 			t.Fatalf("replay got %q, want %q", got, want)
 		}
 	}
-	if got := c2.read(t); !strings.Contains(got, "[ccm]") {
+	if got := c2.read(t); !strings.Contains(got, consts.ResumePrompt) {
 		t.Fatalf("resume prompt %q", got)
 	}
 	c2.say(t, initResp)
@@ -72,7 +73,7 @@ func TestUnansweredOtherRequestIsResent(t *testing.T) {
 	startTurn(t, h, c)
 	sendControl(t, h, c, mcpReq)
 	c.say(t, errResult(limitText))
-	c2 := expectReplacement(t, h, "", "switched from work to main")
+	c2 := expectReplacement(t, h, "", consts.ResumePrompt)
 	if got := c2.read(t); got != mcpReq+"\n" {
 		t.Fatalf("unanswered request not resent, got %q", got)
 	}

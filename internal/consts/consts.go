@@ -8,6 +8,10 @@ const (
 	UsageBeta    = "oauth-2025-04-20"
 	KeychainBase = "Claude Code-credentials"
 	MainName     = "main"
+
+	// ResumePrompt is sent to claude when a chat continues after a limit;
+	// without a prompt claude would sit waiting for input.
+	ResumePrompt = "Continue where you left off."
 )
 
 // AccountNameRE validates account names.
@@ -18,7 +22,7 @@ var ReservedNames = map[string]struct{}{
 	"main": {}, "add": {}, "login": {}, "list": {}, "run": {}, "best": {}, "use": {},
 	"status": {}, "sync": {}, "t3-sync": {}, "doctor": {}, "remove": {},
 	"shell-init": {}, "help": {}, "install": {}, "bin": {}, "browser": {}, "config": {}, "continue": {},
-	"dash": {}, "statusline": {}, "version": {}, "worker": {},
+	"dash": {}, "statusline": {}, "version": {}, "worker": {}, "chats": {}, "usage-exchange": {},
 }
 
 // SharedItems are linked from ~/.claude into each account dir when present.

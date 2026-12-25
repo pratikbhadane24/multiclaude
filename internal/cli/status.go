@@ -3,9 +3,12 @@ package cli
 import (
 	"context"
 	"flag"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/charmbracelet/x/term"
 
 	"github.com/pratikbhadane24/multiclaude/internal/auth"
 	"github.com/pratikbhadane24/multiclaude/internal/links"
@@ -45,16 +48,20 @@ func inspectShared(p paths.Paths, dir string) ([]links.Item, error) {
 }
 
 // cachedFetch is the only way usage is fetched: through the persistent
-// fetch cache (min interval, backoff, last good usage). force skips the
-// min interval but never the backoff.
+// fetch cache (min interval, backoff, last good usage), after asking the
+// workers. force skips the min interval but never the backoff.
 func (a *App) cachedFetch(force bool) *status.CachedFetch {
-	return status.NewCachedFetch(a.Paths, a.fetcher().Fetch, a.Now, force)
+	return a.sharedFetch(status.NewCachedFetch(a.Paths, a.fetcher().Fetch, a.Now, force), shareWait)
 }
 
-// warnCacheErr reports a failure to record fetch state.
-func (a *App) warnCacheErr(cf *status.CachedFetch) {
+// finishFetch reports a failure to record fetch state and shares what was
+// fetched with the workers.
+func (a *App) finishFetch(cf *status.CachedFetch) {
 	if err := cf.Err(); err != nil {
 		a.warnf("usage cache: %v", err)
+	}
+	if err := a.shareFetched(cf); err != nil {
+		a.warnf("usage sharing: %v", err)
 	}
 }
 
@@ -131,7 +138,10 @@ func (a *App) cmdStatus(ctx context.Context, args []string) int {
 	if err != nil {
 		return a.errorf("%v", err)
 	}
-	cf := a.cachedFetch(*force)
+	cf := a.cachedFetch(*force).Polling()
+	if *refreshCache {
+		cf = a.sharedFetch(cf, refreshShareWait)
+	}
 	d := a.statusDeps(accts, cf)
 	d.ShowDuplicates = *showAll
 	if *refreshCache {
@@ -141,7 +151,7 @@ func (a *App) cmdStatus(ctx context.Context, args []string) int {
 		return a.watchStatus(ctx, d, *watch)
 	}
 	rows, combined := status.Collect(ctx, d)
-	a.warnCacheErr(cf)
+	a.finishFetch(cf)
 	if code, done := a.finishStatusCache(rows, combined, *refreshCache); done {
 		return code
 	}
@@ -153,8 +163,22 @@ func (a *App) cmdStatus(ctx context.Context, args []string) int {
 		a.printf("%s\n", b)
 		return ExitOK
 	}
-	a.printf("%s", status.Render(rows, combined, a.Now()))
+	a.printf("%s", status.RenderWidth(rows, combined, a.Now(), outputWidth(a.Out)))
 	return ExitOK
+}
+
+// outputWidth is the width of the terminal out writes to, or 0 when out is
+// not a terminal (a pipe or a file) or does not say.
+func outputWidth(out any) int {
+	f, ok := out.(*os.File)
+	if !ok || !isTerminal(f) {
+		return 0
+	}
+	w, _, err := term.GetSize(f.Fd())
+	if err != nil {
+		return 0 // the plain layout works at any width
+	}
+	return w
 }
 
 // withWatchDefault lets a bare --watch mean --watch=30s.
@@ -189,14 +213,14 @@ func (a *App) watchStatus(ctx context.Context, d status.Deps, interval time.Dura
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		cf := a.cachedFetch(false)
+		cf := a.cachedFetch(false).Polling()
 		d.Fetch = cf.Fetch
 		rows, combined := status.Collect(ctx, d)
 		if ctx.Err() != nil {
 			return ExitOK
 		}
-		a.printf("%s%s", clearScreen, status.Render(rows, combined, a.Now()))
-		a.warnCacheErr(cf)
+		a.printf("%s%s", clearScreen, status.RenderWidth(rows, combined, a.Now(), outputWidth(a.Out)))
+		a.finishFetch(cf)
 		select {
 		case <-ctx.Done():
 			return ExitOK

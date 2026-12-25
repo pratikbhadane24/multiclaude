@@ -6,6 +6,8 @@ Every account sees the same chats. Run `/resume` in any account and all conversa
 
 `ccm continue` does this for the folder you are in: it resumes the latest chat on the account with the most room (`--from`, `--to`, `--session` to choose).
 
+Moving a chat to another account makes Claude Code copy it; multiclaude keeps one entry per conversation in that list, under its original name (see [Copied chats](accounts.md#copied-chats)).
+
 If an account already has its own history, `ccm sync` (also run by `add` and `doctor --fix`) merges it into the shared copy safely:
 - Nothing is overwritten or deleted.
 - An account with a **running Claude session is skipped** (close it and run `ccm sync` again).

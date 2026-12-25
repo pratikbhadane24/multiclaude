@@ -43,6 +43,11 @@ type CacheAccount struct {
 	State            string       `json:"state"`
 	// Stale marks usage kept from an earlier fetch because the latest failed.
 	Stale bool `json:"stale,omitempty"`
+	// Borrowed marks usage taken from another Mac, or from another account of
+	// the same login here, instead of fetched for this account (share.go).
+	Borrowed bool `json:"borrowed,omitempty"`
+	// Unchanged counts the fetches in a row that found the same numbers.
+	Unchanged int `json:"unchanged,omitempty"`
 	// LoginID is the login's account UUID, so cached duplicates still merge.
 	LoginID string `json:"account_uuid,omitempty"`
 	// FetchedAt is the last successful fetch (nil: no good data).
@@ -55,6 +60,9 @@ type CacheAccount struct {
 	// Until the marked window resets, only data from a fetch started after
 	// MarkedAt replaces the marked window (see markmerge.go).
 	MarkedAt *time.Time `json:"marked_at,omitempty"`
+	// PaymentDueUntil is how long to leave the account out because claude
+	// refused it for an unpaid subscription (see payment.go).
+	PaymentDueUntil *time.Time `json:"payment_due_until,omitempty"`
 }
 
 // hasLastGood reports whether e carries usage from a successful fetch.
@@ -103,6 +111,7 @@ func toCacheAccount(r Row) CacheAccount {
 	if r.Usage == nil {
 		return ca
 	}
+	ca.FetchedAt = r.FetchedAt
 	ca.FiveHourUsed, ca.FiveHourResetsAt = r.Usage.FiveHour.UsedPct, r.Usage.FiveHour.ResetsAt
 	ca.SevenDayUsed, ca.SevenDayResetsAt = r.Usage.SevenDay.UsedPct, r.Usage.SevenDay.ResetsAt
 	ca.SevenDayOpus, ca.SevenDaySonnet = toCacheWindow(r.Usage.SevenDayOpus), toCacheWindow(r.Usage.SevenDaySonnet)
@@ -139,19 +148,28 @@ func buildCache(rows []Row, c usage.Combined, now time.Time) Cache {
 }
 
 // carryFetchState keeps old's fetch state on a fresh snapshot entry, and
-// keeps old's last good usage when the snapshot row is an error without data.
+// keeps old's last good usage when the snapshot row is an error without data
+// or was read before old's usage was fetched.
 func carryFetchState(fresh, old CacheAccount) CacheAccount {
 	if fresh.State == string(usage.StateAPIError) && old.hasLastGood() {
 		kept := old
 		kept.Name, kept.Stale = fresh.Name, true
 		return kept
 	}
-	out := fresh
-	out.FetchedAt, out.LastError, out.RateLimited = old.FetchedAt, old.LastError, old.RateLimited
-	out.BackoffUntil, out.BackoffStep = old.BackoffUntil, old.BackoffStep
-	if out.LoginID == "" {
-		out.LoginID = old.LoginID
+	if fresh.FetchedAt != nil && newerTime(old.FetchedAt, fresh.FetchedAt) {
+		return old
 	}
+	out := fresh
+	out.Borrowed, out.Unchanged = old.Borrowed, old.Unchanged
+	if fresh.FetchedAt == nil {
+		out.FetchedAt = old.FetchedAt
+	} else if newerTime(fresh.FetchedAt, old.FetchedAt) {
+		// The row of another account of this login, fetched since old.
+		out.Borrowed, out.Unchanged = true, unchangedSince(old, fresh)
+	}
+	out.LastError, out.RateLimited = old.LastError, old.RateLimited
+	out.BackoffUntil, out.BackoffStep = old.BackoffUntil, old.BackoffStep
+	out.LoginID, out.Email = firstNonEmpty(out.LoginID, old.LoginID), firstNonEmpty(out.Email, old.Email)
 	return out
 }
 
@@ -191,7 +209,7 @@ func updateCache(p paths.Paths, change func(Cache) Cache) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errCorruptCache) {
 		return err
 	}
-	data, err := json.Marshal(change(old))
+	data, err := json.Marshal(keepPaymentDue(change(old), old, time.Now()))
 	if err != nil {
 		return fmt.Errorf("encode usage cache: %w", err)
 	}

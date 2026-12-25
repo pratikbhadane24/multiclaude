@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/pratikbhadane24/multiclaude/internal/chats"
 	"github.com/pratikbhadane24/multiclaude/internal/registry"
 	"github.com/pratikbhadane24/multiclaude/internal/status"
 	"github.com/pratikbhadane24/multiclaude/internal/usage"
@@ -31,8 +32,17 @@ func (a *App) cmdRun(ctx context.Context, args []string) int {
 //
 // The configured default and per-account args are prepended to args; a broken
 // config is reported and the launch continues without it. With auto-switch
-// on, the auto-switch supervisor runs claude instead.
+// on, the auto-switch supervisor runs claude instead. Before and after, this
+// folder's chat list is tidied (see cmdChats).
 func (a *App) runAccount(ctx context.Context, acct registry.Account, args []string) int {
+	if cwd, err := realWd(); err == nil {
+		if err := chats.RecallFor(a.Paths, cwd, args); err != nil {
+			a.warnf("bring the chat back: %v", err)
+		}
+		a.autoTidyChats(cwd, chats.Requested(args))
+		defer a.autoTidyChats(cwd, "")
+	}
+	defer a.keepSharing(ctx)() // trade usage with the workers while claude runs
 	if code, ok := a.runSupervised(ctx, acct, args); ok {
 		return code
 	}
@@ -56,7 +66,7 @@ func (a *App) cmdBest(ctx context.Context, args []string) int {
 	cf := a.cachedFetch(false)
 	d := status.Deps{Accounts: accts, Fetch: cf.Fetch, Paths: a.Paths, Now: a.Now}
 	rows, combined := status.Collect(ctx, d)
-	a.warnCacheErr(cf)
+	a.finishFetch(cf)
 	list := make([]usage.AccountUsage, len(rows))
 	for i, r := range rows {
 		list[i] = r.AccountUsage

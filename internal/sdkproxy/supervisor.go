@@ -1,16 +1,22 @@
 package sdkproxy
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
+	"github.com/pratikbhadane24/multiclaude/internal/auth"
 	"github.com/pratikbhadane24/multiclaude/internal/config"
+	"github.com/pratikbhadane24/multiclaude/internal/keychain"
 	"github.com/pratikbhadane24/multiclaude/internal/paths"
 	"github.com/pratikbhadane24/multiclaude/internal/registry"
+	"github.com/pratikbhadane24/multiclaude/internal/run"
 	"github.com/pratikbhadane24/multiclaude/internal/status"
+	"github.com/pratikbhadane24/multiclaude/internal/usage"
 )
 
 // Supervisor returns the shim's hook: for an SDK stream-json invocation with
@@ -39,6 +45,12 @@ func Supervisor(p paths.Paths, stderr io.Writer) func(args, env []string, prepar
 func liveDeps(p paths.Paths, stderr io.Writer, prompt string, prepare func(string)) Deps {
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	fetcher := usage.Fetcher{Runner: run.OS, Refresh: func(ctx context.Context, a registry.Account) error {
+		return auth.Refresh(ctx, run.OS, p, a)
+	}}
+	confirmer := status.Confirmer{Paths: p, Fetch: fetcher.Fetch, Now: time.Now, HasLogin: func(ctx context.Context, a registry.Account) bool {
+		return keychain.MayHaveLogin(ctx, run.OS, a)
+	}}
 	return Deps{
 		Paths: p, Start: ExecStarter(stderr), Clock: RealClock{},
 		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: stderr, Signals: sigs,
@@ -46,6 +58,13 @@ func liveDeps(p paths.Paths, stderr io.Writer, prompt string, prepare func(strin
 		ReadCache: func() (status.Cache, error) { return status.ReadCache(p) },
 		MarkLimited: func(name string, l Limit) error {
 			return status.MarkLimitedType(p, name, l.Type, l.ResetsAt)
+		},
+		MarkLoggedOut: func(name string) error { return status.MarkLoggedOut(p, name) },
+		MarkPaymentDue: func(name string, until time.Time) error {
+			return status.MarkPaymentDue(p, name, until)
+		},
+		Confirm: func(accts []registry.Account, h status.Holds) status.SwitchChoice {
+			return confirmer.Pick(context.Background(), accts, h)
 		},
 		ResumePrompt: prompt,
 		Prepare:      prepare,

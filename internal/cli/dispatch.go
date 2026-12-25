@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/pratikbhadane24/multiclaude/internal/registry"
+	"github.com/pratikbhadane24/multiclaude/internal/usageshare"
 )
 
 // ExitUsage is returned for unknown commands and bad arguments (EX_USAGE).
@@ -42,8 +43,10 @@ Commands:
   worker sync <name> | --all    push ccm and the shared setup to workers again
   worker status [--json]        load, memory, Claude sessions and logins per worker
   worker list                   list workers
+  chats [--all] [--dry-run]     archive replaced and empty chats, give the rest proper names
+  chats restore [--all]         bring archived chats back
   doctor [--fix]                check (and repair) the setup
-  remove <name> [--purge]       unregister an account (--purge deletes its data)
+  remove <name> [--purge] [--yes]  remove an account here and on workers (--purge deletes its data)
   shell-init zsh [--worker]     print shell integration for ~/.zshrc (--worker: also claude())
   install                       install the shim and the ccm link
   version                       print the ccm version
@@ -77,6 +80,9 @@ var commands = map[string]handler{
 	"install":    (*App).cmdInstall,
 	"dash":       (*App).cmdDash,
 	"worker":     (*App).cmdWorker,
+	"chats":      (*App).cmdChats,
+
+	usageshare.Command: (*App).cmdUsageExchange, // internal, not in the help
 }
 
 // Main dispatches args (without the program name) and returns the exit code.
@@ -189,7 +195,7 @@ func (a *App) findAccount(name string) (registry.Account, int, bool) {
 var interruptFree = map[string]bool{
 	"list": true, "use": true, "sync": true, "t3-sync": true, "doctor": true,
 	"shell-init": true, "install": true, "config": true, "help": true, "-h": true, "--help": true,
-	"version": true, "--version": true, "-v": true,
+	"version": true, "--version": true, "-v": true, usageshare.Command: true,
 }
 
 // HandlesInterrupt reports whether the command wants SIGINT delivered as a

@@ -19,6 +19,8 @@ const (
 	label5h     = "5h"
 	label7d     = "7d"
 	stateOKTx   = "ok"
+	// paymentDueLabel also says where to fix it.
+	paymentDueLabel = "payment due → claude.ai/settings/billing"
 )
 
 // WindowView is one rate-limit window prepared for display. Idle means the
@@ -120,6 +122,8 @@ func baseLabel(r Row) string {
 		return stateOKTx
 	case usage.StateExpiredRefreshed:
 		return "ok (token refreshed)"
+	case usage.StatePaymentDue:
+		return paymentDueLabel
 	case usage.StateLoggedOut:
 		return "logged out → ccm login " + r.Account
 	}

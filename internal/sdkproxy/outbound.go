@@ -26,6 +26,10 @@ func (s *session) onChildLine(line []byte) {
 		s.held = append(s.held, line)
 	case m.limitError(s.armed):
 		s.onLimit(line, true)
+	case s.moved && m.loginRefused():
+		s.onLoginRefused(line)
+	case s.acctKnown && m.paymentDue():
+		s.onPaymentDue(line)
 	case s.armed && m.limitAllowed():
 		s.disarm() // requests go through again
 		s.emit(line)

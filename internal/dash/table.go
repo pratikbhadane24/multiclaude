@@ -15,7 +15,6 @@ const (
 	colGap       = "  "
 	markerWidth  = 2
 	minNameWidth = 4
-	maxNameWidth = 24
 	maxMailWidth = 26
 	maxPlanWidth = 8
 	// barColSuffix is the room for " 100%" after a bar.
@@ -26,10 +25,10 @@ const (
 	stateWidth = 18
 	markerText = "▌ "
 	bestText   = "★"
-	// tableChrome is the lines the accounts panel adds to its rows (two
-	// borders and the column titles).
-	tableChrome = panelBorders + 1
-	planMax     = "max"
+	planMax    = "max"
+	// lastKeyPrio is the lowest priority of the columns that must show: name,
+	// both windows' use and reset, and state.
+	lastKeyPrio = 5
 )
 
 // column is one table column; prio decides which columns survive on a
@@ -53,22 +52,55 @@ func textCell(get func(r status.Row, m Model) (string, lipgloss.Style)) cellFunc
 }
 
 // pctCell is a usage bar, drawn at its animated value.
-func pctCell(prefix string, get func(r status.Row, now time.Time) status.WindowView) cellFunc {
+func pctCell(prefix string, bar int, get func(r status.Row, now time.Time) status.WindowView) cellFunc {
 	return func(r status.Row, m Model, base lipgloss.Style) string {
 		v := get(r, m.deps.Now())
-		return barShown(v, m.barWidth(), m.fx.value(m.rowGauge(prefix, r, v)), base)
+		return barShown(v, bar, m.fx.value(m.rowGauge(prefix, r, v)), base)
 	}
 }
 
 // innerWidth is the room inside a full-width panel.
 func (m Model) innerWidth() int { return max(m.width-panelChrome, minPanelWidth) }
 
-// barWidth narrows the bars on small terminals so TODAY still fits.
-func (m Model) barWidth() int {
-	if m.width < wideWidth {
-		return narrowBarWidth
+// tableSize is how wide the table draws its elastic columns.
+type tableSize struct{ bar, state int }
+
+// tableSizes are the sizes to try, roomiest first: small terminals get
+// shorter bars, then a STATE column only as wide as its text.
+func (m Model) tableSizes() []tableSize {
+	text := widest(m.snap.Rows, func(r status.Row) string { return stateCell(r, m, plain) }, len("STATE"), m.width)
+	roomy := max(text, stateWidth)
+	if m.width >= wideWidth {
+		return []tableSize{{barWidth, roomy}, {narrowBarWidth, roomy}, {narrowBarWidth, text}}
 	}
-	return barWidth
+	sizes := []tableSize{{narrowBarWidth, roomy}}
+	for bar := narrowBarWidth; bar >= minBarWidth; bar-- {
+		sizes = append(sizes, tableSize{bar, text})
+	}
+	return sizes
+}
+
+// tableColumns picks the table's columns; ok is false when even the smallest
+// table would drop or cut one of the key columns.
+func (m Model) tableColumns() (cols []column, ok bool) {
+	width := m.innerWidth()
+	for _, size := range m.tableSizes() {
+		cols = fitColumns(m.columns(size), width)
+		if hasKeyColumns(cols) {
+			return cols, true
+		}
+	}
+	return cols, false
+}
+
+func hasKeyColumns(cols []column) bool {
+	n := 0
+	for _, c := range cols {
+		if c.prio <= lastKeyPrio {
+			n++
+		}
+	}
+	return n == lastKeyPrio+1
 }
 
 func emptyTokens(t tokens.Tokens) bool { return t == tokens.Tokens{} }
@@ -81,20 +113,21 @@ func widest(rows []status.Row, get func(status.Row) string, lo, hi int) int {
 	return min(w, hi)
 }
 
-// columns returns every column in display order.
-func (m Model) columns() []column {
+// columns returns every column in display order. Names are never cut: a table
+// too narrow for the longest one is not used.
+func (m Model) columns(size tableSize) []column {
 	rows := m.snap.Rows
 	return []column{
-		{"NAME", widest(rows, func(r status.Row) string { return rowName(r) + " " + bestText }, minNameWidth, maxNameWidth), 0, nameCell},
+		{"NAME", widest(rows, func(r status.Row) string { return rowName(r) + " " + bestText }, minNameWidth, m.width), 0, nameCell},
 		{"EMAIL", widest(rows, func(r status.Row) string { return r.Email }, len("EMAIL"), maxMailWidth), 8, textCell(func(r status.Row, _ Model) (string, lipgloss.Style) {
 			return r.Email, styleDim
 		})},
-		{"PLAN", widest(rows, func(r status.Row) string { return r.Plan }, len("PLAN"), maxPlanWidth), 5, textCell(planCell)},
-		{"5H USED", m.barWidth() + barColSuffix, 1, pctCell(gauge5h, status.Window5h)},
-		{"7D USED", m.barWidth() + barColSuffix, 2, pctCell(gauge7d, status.Window7d)},
+		{"PLAN", widest(rows, func(r status.Row) string { return r.Plan }, len("PLAN"), maxPlanWidth), 6, textCell(planCell)},
+		{"5H USED", size.bar + barColSuffix, 1, pctCell(gauge5h, size.bar, status.Window5h)},
+		{"7D USED", size.bar + barColSuffix, 2, pctCell(gauge7d, size.bar, status.Window7d)},
 		{"5H RESET", resetWidth, 4, textCell(resetCell)},
-		{"7D RESET", resetWidth, 6, textCell(weekResetCell)},
-		{"STATE", stateWidth, 3, stateCell},
+		{"7D RESET", resetWidth, lastKeyPrio, textCell(weekResetCell)},
+		{"STATE", size.state, 3, stateCell},
 	}
 }
 
@@ -185,21 +218,24 @@ func fitColumns(cols []column, width int) []column {
 }
 
 // tableLines renders the column header and one line per account.
-func (m Model) tableLines() []string { return m.tableWindow(0, len(m.snap.Rows)) }
+func (m Model) tableLines() []string {
+	cols, _ := m.tableColumns()
+	list := m.tableList(cols)
+	return list.lines(0, len(list.blocks))
+}
 
-// tableWindow renders the column header and rows [lo, hi).
-func (m Model) tableWindow(lo, hi int) []string {
-	width := m.innerWidth()
-	cols := fitColumns(m.columns(), width)
+// tableList is the column header and one line per account.
+func (m Model) tableList(cols []column) accountList {
 	titles := make([]string, len(cols))
 	for i, c := range cols {
 		titles[i] = pad(c.title, c.width)
 	}
-	lines := []string{styleDim.Render(strings.Repeat(" ", markerWidth) + strings.Join(titles, colGap))}
-	for i := lo; i < hi; i++ {
-		lines = append(lines, m.rowLine(cols, i, width))
+	head := styleDim.Render(strings.Repeat(" ", markerWidth) + strings.Join(titles, colGap))
+	blocks := make([][]string, len(m.snap.Rows))
+	for i := range m.snap.Rows {
+		blocks[i] = []string{m.rowLine(cols, i, m.innerWidth())}
 	}
-	return lines
+	return accountList{head: []string{head}, blocks: blocks}
 }
 
 // rowLine renders one account; the selected row is lit across the full width.

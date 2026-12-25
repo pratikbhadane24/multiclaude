@@ -17,6 +17,8 @@ const (
 	subtypeInit         = "init"
 	statusRejected      = "rejected"
 	errorKindRateLimit  = "rate_limit"
+	errorKindLogin      = "authentication_failed"
+	errorKindPayment    = "oauth_org_not_allowed"
 )
 
 // message is the handful of stream-json fields the proxy looks at. Fields
@@ -107,6 +109,18 @@ func (m message) limitError(armed bool) bool {
 		return armed || isLimitText(m.assistantText())
 	}
 	return false
+}
+
+// loginRefused reports Claude Code's synthetic assistant message for a login
+// that is expired, revoked or missing.
+func (m message) loginRefused() bool {
+	return m.Type == typeAssistant && m.errorKind() == errorKindLogin
+}
+
+// paymentDue reports Claude Code's synthetic assistant message for a
+// subscription it may not use (a payment is past due).
+func (m message) paymentDue() bool {
+	return m.Type == typeAssistant && m.errorKind() == errorKindPayment
 }
 
 func (m message) errorKind() string {

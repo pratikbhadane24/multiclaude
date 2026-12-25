@@ -3,10 +3,10 @@ package consts
 import "testing"
 
 func TestReservedNames(t *testing.T) {
-	if len(ReservedNames) != 23 {
+	if len(ReservedNames) != 25 {
 		t.Fatalf("got %d", len(ReservedNames))
 	}
-	for _, n := range []string{"install", "bin", "browser", "config", "dash"} {
+	for _, n := range []string{"install", "bin", "browser", "config", "dash", "chats", "usage-exchange"} {
 		if _, ok := ReservedNames[n]; !ok {
 			t.Fatalf("missing %s", n)
 		}

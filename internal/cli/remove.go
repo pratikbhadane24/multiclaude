@@ -14,11 +14,15 @@ import (
 
 const securityBin = "/usr/bin/security"
 
-// cmdRemove handles `ccm remove <name> [--purge]`.
+const removeUsage = "remove <name> [--purge] [--yes]"
+
+// cmdRemove handles `ccm remove <name> [--purge] [--yes]`: the account is
+// removed here and on every worker that has it.
 func (a *App) cmdRemove(ctx context.Context, args []string) int {
 	fs := a.newFlags("remove")
-	purge := fs.Bool("purge", false, "also delete the account dir and its Keychain item")
-	pos, code, ok := a.parseArgs(fs, args, 1, "remove <name> [--purge]")
+	purge := fs.Bool("purge", false, "also delete the account dir and its Keychain item (here and on workers)")
+	yes := fs.Bool("yes", false, "do not ask for confirmation")
+	pos, code, ok := a.parseArgs(fs, args, 1, removeUsage)
 	if !ok {
 		return code
 	}
@@ -38,13 +42,10 @@ func (a *App) cmdRemove(ctx context.Context, args []string) int {
 			return a.errorf("refusing --purge: %v", err)
 		}
 	}
-	yes, interrupted := a.confirm(ctx, fmt.Sprintf("Remove account %q? [y/N] ", acct.Name))
-	if !yes {
-		a.printf("Cancelled.\n")
-		if interrupted {
-			return ExitInterrupted
+	if !*yes {
+		if code, ok := a.confirmRemove(ctx, acct.Name); !ok {
+			return code
 		}
-		return ExitError
 	}
 	if err := registry.Save(a.Paths, registry.Without(accts, acct.Name)); err != nil {
 		return a.errorf("%v", err)
@@ -56,7 +57,21 @@ func (a *App) cmdRemove(ctx context.Context, args []string) int {
 		return code
 	}
 	a.printf("Its T3 Code instance (claude-%s) is not removed; delete it in T3 Code, then run ccm t3-sync.\n", acct.Name)
-	return ExitOK
+	return a.removeOnWorkers(ctx, acct.Name, *purge)
+}
+
+// confirmRemove asks before removing; ok is false (with the exit code) when
+// the user declines or interrupts.
+func (a *App) confirmRemove(ctx context.Context, name string) (int, bool) {
+	yes, interrupted := a.confirm(ctx, fmt.Sprintf("Remove account %q? [y/N] ", name))
+	if yes {
+		return ExitOK, true
+	}
+	a.printf("Cancelled.\n")
+	if interrupted {
+		return ExitInterrupted, false
+	}
+	return ExitError, false
 }
 
 // confirm asks a y/N question; interrupted reports a Ctrl-C while waiting.

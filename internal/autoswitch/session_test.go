@@ -73,7 +73,7 @@ func TestResolveSessionUnknown(t *testing.T) {
 func TestRelaunchArgsStripsSessionFlags(t *testing.T) {
 	base := []string{"--d", "--session-id", idA, "-c", "--resume=" + idA, "--fork-session", "-r", idA, "--model", "x"}
 
-	got := RelaunchArgs(base, idB, "go on")
+	got := RelaunchArgs(base, idB, "", "go on")
 
 	want := []string{"--d", "--model", "x", "--resume", idB, "go on"}
 	if !reflect.DeepEqual(got, want) {
@@ -84,30 +84,22 @@ func TestRelaunchArgsStripsSessionFlags(t *testing.T) {
 	}
 }
 
-func TestBuildResumePromptAfterSwitch(t *testing.T) {
-	got := BuildResumePrompt("main", "work", false, "")
-	want := "[ccm] Your previous turn was cut off because the account hit its usage limit. " +
-		"Usage is available again (switched from main to work). Resume the task exactly where you left off: " +
-		"first check what was already done (files, commands, todos) so you don't repeat finished steps, then continue."
-	if got != want {
+func TestRelaunchArgsNamesTheChat(t *testing.T) {
+	got := RelaunchArgs([]string{"--d"}, idB, "Garden plan", "go on")
+
+	want := []string{"--d", "--name=Garden plan", "--resume", idB, "go on"}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %q", got)
 	}
 }
 
-func TestBuildResumePromptAfterReset(t *testing.T) {
-	got := BuildResumePrompt("main", "main", true, "")
-	want := "[ccm] Your previous turn was cut off by a usage limit. The limit has now reset. " +
-		"Resume the task exactly where you left off: first check what was already done (files, commands, todos) " +
-		"so you don't repeat finished steps, then continue."
-	if got != want {
-		t.Fatalf("got %q", got)
-	}
-}
+func TestRelaunchArgsKeepsAConfiguredName(t *testing.T) {
+	for _, base := range [][]string{{"-n", "mine"}, {"--name", "mine"}, {"--name=mine"}} {
+		got := RelaunchArgs(base, idB, "Garden plan", "go on")
 
-func TestBuildResumePromptOverride(t *testing.T) {
-	for _, reset := range []bool{false, true} {
-		if got := BuildResumePrompt("a", "b", reset, "keep going"); got != "keep going" {
-			t.Fatalf("got %q", got)
+		want := append(append([]string{}, base...), "--resume", idB, "go on")
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("got %q, want %q", got, want)
 		}
 	}
 }

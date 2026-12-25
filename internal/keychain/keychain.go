@@ -78,6 +78,12 @@ func Present(ctx context.Context, r run.Runner, a registry.Account) (bool, error
 	return c != nil, err
 }
 
+// MayHaveLogin is Present, where not being able to tell counts as yes.
+func MayHaveLogin(ctx context.Context, r run.Runner, a registry.Account) bool {
+	ok, err := Present(ctx, r, a)
+	return ok || err != nil
+}
+
 // Read fetches an account's credentials from the Keychain, or, when the
 // Keychain has none (absent or locked, e.g. over SSH), from the account's
 // private .credentials.json. It returns nil, nil when neither has a login.

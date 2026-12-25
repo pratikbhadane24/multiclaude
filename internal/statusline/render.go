@@ -10,9 +10,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/pratikbhadane24/multiclaude/internal/consts"
 	"github.com/pratikbhadane24/multiclaude/internal/paths"
@@ -22,6 +25,12 @@ import (
 
 const (
 	configDirEnv = "CLAUDE_CONFIG_DIR"
+	// columnsEnv is the terminal width; Claude Code sets it for the command.
+	columnsEnv = "COLUMNS"
+	// claudeMargin is the columns Claude Code keeps free around a status
+	// line; a line longer than the rest is cut with "…".
+	claudeMargin = 4
+	labelText    = "ccm: "
 	separator    = " │ "
 	// staleAfter matches the fetch cache's min interval: a younger cache
 	// would only be served back from itself.
@@ -104,13 +113,17 @@ func isUsable(state string) bool {
 	return false
 }
 
-func ccmPart(name string, c *status.CacheAccount, now time.Time) string {
-	out := "ccm: " + name
+// usagePart is what follows the account name: its windows, "(logged out)",
+// or "" when nothing is known.
+func usagePart(c *status.CacheAccount, now time.Time) string {
 	if c == nil {
-		return out
+		return ""
 	}
 	if c.State == loggedOutState {
-		return out + " (logged out)"
+		return "(logged out)"
+	}
+	if c.PaymentDueUntil != nil && now.Before(*c.PaymentDueUntil) {
+		return "(payment due)"
 	}
 	usable := isUsable(c.State)
 	five, live5 := segment("5h", c.FiveHourUsed, c.FiveHourResetsAt, usable, now)
@@ -121,15 +134,52 @@ func ccmPart(name string, c *status.CacheAccount, now time.Time) string {
 			segs = append(segs, s)
 		}
 	}
-	if len(segs) == 0 {
-		return out
-	}
-	out += " " + strings.Join(segs, " · ")
+	out := strings.Join(segs, " · ")
 	// Only cached numbers can be out of date; idle windows carry none.
 	if c.Stale && (live5 || live7) {
 		out += " " + staleMark
 	}
 	return out
+}
+
+// textRoom is how many columns of a line Claude Code shows in full, or 0 when
+// it did not say how wide the terminal is (versions that do not set COLUMNS).
+func textRoom(env func(string) string) int {
+	cols, err := strconv.Atoi(env(columnsEnv))
+	if err != nil || cols <= claudeMargin {
+		return 0
+	}
+	return cols - claudeMargin
+}
+
+// displayWidth is s's width in cells; the warning sign counts as two, as
+// some terminals draw it.
+func displayWidth(s string) int { return ansi.StringWidth(s) + strings.Count(s, lowMark) }
+
+// layout puts the wrapped output, the account and its usage on one line when
+// they fit in room columns (0 = unknown: always one line). Otherwise the ccm
+// part moves to its own line, and is split again if it is still too long.
+func layout(prefix, name, usage string, room int) []string {
+	account := labelText + name
+	ccm := strings.TrimSpace(account + " " + usage)
+	line := ccm
+	if prefix != "" {
+		line = prefix + separator + ccm
+	}
+	if room == 0 || displayWidth(line) <= room {
+		return []string{line}
+	}
+	var lines []string
+	if prefix != "" {
+		lines = append(lines, prefix)
+	}
+	if displayWidth(ccm) <= room || usage == "" {
+		return append(lines, ccm)
+	}
+	if displayWidth(account) > room {
+		account = name
+	}
+	return append(lines, account, usage)
 }
 
 func findAccount(c status.Cache, name string) *status.CacheAccount {
@@ -158,7 +208,7 @@ func wrapped(in io.Reader, d Deps) string {
 	return firstLine(out)
 }
 
-// Render writes the single status line and returns the exit code (always 0:
+// Render writes the status line (more than one when the terminal is narrow) and returns the exit code (always 0:
 // a status line must never break Claude's UI).
 func Render(in io.Reader, env func(string) string, d Deps, out io.Writer) int {
 	name := Account(d.Paths, env(configDirEnv))
@@ -171,11 +221,8 @@ func Render(in io.Reader, env func(string) string, d Deps, out io.Writer) int {
 	if (err != nil || d.Now().Sub(cache.WrittenAt) > staleAfter) && d.SpawnRefresh != nil {
 		_ = d.SpawnRefresh()
 	}
-	line := ccmPart(name, acct, d.Now())
-	if prefix != "" {
-		line = prefix + separator + line
-	}
-	fmt.Fprintln(out, line)
+	lines := layout(prefix, name, usagePart(acct, d.Now()), textRoom(env))
+	fmt.Fprintln(out, strings.Join(lines, "\n"))
 	return 0
 }
 

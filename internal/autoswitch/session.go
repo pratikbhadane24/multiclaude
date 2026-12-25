@@ -17,28 +17,11 @@ const (
 	flagForkSession = "--fork-session"
 )
 
-// resumeRest is the instruction shared by both resume prompts.
-const resumeRest = "Resume the task exactly where you left off: first check what was already done " +
-	"(files, commands, todos) so you don't repeat finished steps, then continue."
-
-// ResumePrompt is sent after a switch; its %s verbs are the from and to accounts.
-const ResumePrompt = "[ccm] Your previous turn was cut off because the account hit its usage limit. " +
-	"Usage is available again (switched from %s to %s). " + resumeRest
-
-// ResetResumePrompt is sent when relaunching after waiting for a reset.
-const ResetResumePrompt = "[ccm] Your previous turn was cut off by a usage limit. The limit has now reset. " + resumeRest
-
-// BuildResumePrompt is the prompt for a relaunch from -> to; afterReset
-// selects the wait-for-reset wording. A non-empty override is used verbatim.
-func BuildResumePrompt(from, to string, afterReset bool, override string) string {
-	switch {
-	case override != "":
-		return override
-	case afterReset:
-		return ResetResumePrompt
-	}
-	return fmt.Sprintf(ResumePrompt, from, to)
-}
+// Claude flags that name the conversation.
+const (
+	flagName      = "--name"
+	flagNameShort = "-n"
+)
 
 // sessionIDRE matches a Claude session id (a UUID).
 var sessionIDRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -116,7 +99,21 @@ func StripSessionFlags(args []string) []string {
 }
 
 // RelaunchArgs is base (the configured args) without session flags, then
+// --name title (unless title is empty or base already names the chat),
 // --resume id and the resume prompt as the final positional argument.
-func RelaunchArgs(base []string, id, prompt string) []string {
-	return append(StripSessionFlags(base), flagResume, id, prompt)
+func RelaunchArgs(base []string, id, title, prompt string) []string {
+	out := StripSessionFlags(base)
+	if title != "" && !hasName(base) {
+		out = append(out, flagName+"="+title) // one arg: a title may start with "-"
+	}
+	return append(out, flagResume, id, prompt)
+}
+
+func hasName(args []string) bool {
+	for _, a := range args {
+		if name, _, _ := strings.Cut(a, "="); name == flagName || name == flagNameShort {
+			return true
+		}
+	}
+	return false
 }

@@ -4,6 +4,26 @@ Notable changes to multiclaude. The format follows [Keep a Changelog](https://ke
 
 ## Unreleased
 
+### Added
+
+- The hub and its workers share usage: a reading or limit hit on one Mac is used on all of them, matched by email, so the other Macs do not fetch it again. Run `ccm worker sync --all` to turn it on for existing workers. `ccm worker status` shows problems.
+- Dashboard: `i` shows everything about the selected account, including the percentage left in each window.
+
+### Changed
+
+- The message sent when a chat continues after a limit is now "Continue where you left off." instead of a paragraph. `auto-switch-prompt` still replaces it.
+- A chat keeps one name when it moves between accounts: in `/resume`, the window title and the prompt box. Claude Code's "(Branch N)" copies get the original name back, the replaced originals and chats without a message leave the list (archived, `ccm chats restore` brings them back), and a chat without a name is named after its first real prompt.
+- Fewer usage API requests: accounts whose numbers do not change are fetched every 6, then 10 minutes instead of every 3, and an expired login (HTTP 401) is retried after 5, then 10 minutes instead of 2.
+
+### Fixed
+
+- Auto-switch got stuck on Claude Code's "This session belongs to another account" dialog when claude was slow to redraw: it pressed keys too early and chose Exit or Go Back. It now waits for each key to show on screen.
+- Auto-switch skipped accounts that had reset, took the first account after a wait instead of the best one, trusted old usage numbers, and gave up on an expired login. It now checks its choice and moves on to the next account.
+- An account whose payment is past due is skipped for 6 hours and shown as `payment due`, instead of ending the chat.
+- Tidying chats (`ccm chats`) no longer moves the folder of saved tool output that copies still refer to.
+- Two accounts of one login could show different usage when only one of them could fetch it. Both now use the newest reading.
+- Small terminals hid data. The dashboard dropped the state and reset columns and cut long lines; it now shows each account as a short block when the table does not fit, wraps the rest and scrolls. `ccm status` wrapped into a mess; it now prints a block per account on narrow terminals (piped output is unchanged). The status line segment moves to its own line when Claude Code would cut it.
+
 ## v0.2.0 - 2026-11-24
 
 ### Added

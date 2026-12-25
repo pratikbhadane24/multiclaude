@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pratikbhadane24/multiclaude/internal/consts"
 )
 
 const userLine2 = `{"type":"user","message":{"role":"user","content":"and add a test"},"parent_tool_use_id":null,"session_id":"","uuid":"u-2"}`
@@ -28,7 +30,7 @@ func TestSecondMessageTurnCutOffGetsResumePrompt(t *testing.T) {
 		t.Fatalf("sdk got %q", got)
 	}
 	c.say(t, errResult(limitText)) // turn 2 cut off
-	c2 := expectReplacement(t, h, "", "switched from work to main")
+	c2 := expectReplacement(t, h, "", consts.ResumePrompt)
 	finishOnReplacement(t, h, c2)
 }
 
@@ -57,7 +59,7 @@ func TestCutOffResendsLaterMessagesAfterPrompt(t *testing.T) {
 	startTurn(t, h, c)
 	sendSecond(t, h, c)
 	c.say(t, errResult(limitText))
-	c2 := expectReplacement(t, h, "", "switched from work to main")
+	c2 := expectReplacement(t, h, "", consts.ResumePrompt)
 	if got := c2.read(t); got != userLine2+"\n" {
 		t.Fatalf("later message not resent, got %q", got)
 	}

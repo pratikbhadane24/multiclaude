@@ -117,8 +117,10 @@ func Parse(b []byte) (Usage, error) {
 type State string
 
 const (
-	StateOK               State = "ok"
-	StateLoggedOut        State = "logged-out"
+	StateOK        State = "ok"
+	StateLoggedOut State = "logged-out"
+	// StatePaymentDue is an account claude refuses for an unpaid subscription.
+	StatePaymentDue       State = "payment-due"
 	StateExpiredRefreshed State = "expired-refreshed"
 	StateAPIError         State = "api-error"
 )
@@ -137,6 +139,8 @@ type AccountUsage struct {
 	RateLimited bool
 	// RetryAfter is the server's Retry-After on a 429 (0 when absent).
 	RetryAfter time.Duration
+	// FetchedAt is when the request behind Usage began (nil: unknown).
+	FetchedAt *time.Time
 	// Freshness, set by the status fetch cache. Stale means Usage is the
 	// last good data while the latest fetch failed or is backing off;
 	// StaleFor is its age. RetryAt/RetryIn say when the next fetch may run.

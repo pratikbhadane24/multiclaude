@@ -1,6 +1,7 @@
 package dash
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -15,6 +16,7 @@ const noAccountText = "no account yet — press a to add one"
 var keyHelp = []struct{ key, label, help string }{
 	{"↑↓", "select", "move the selection (also j / k)"},
 	{"⏎", "launch", "run claude as the selected account here; you return here when it exits. A limited account offers the best one instead; if it hits its limit while you work, you're offered to continue the chat on another account"},
+	{"i", "details", "show everything about the selected account (used, left, resets, health)"},
 	{"b", "best", "run claude as the account with the most headroom"},
 	{"n", "new window", "open the selected account in a new Terminal window"},
 	{"l", "login", "log the selected account in (browser)"},
@@ -28,6 +30,9 @@ var keyHelp = []struct{ key, label, help string }{
 	{"q", "quit", "leave the dashboard (also Ctrl-C)"},
 }
 
+// mainKeys are the hints kept when a short window needs the lines.
+var mainKeys = []string{"↑↓", "⏎", "i", "b", "?", "q"}
+
 func (m Model) onKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if k.Type == tea.KeyCtrlC {
 		return m, tea.Quit
@@ -37,6 +42,8 @@ func (m Model) onKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.onHelpKey(k)
 	case modeDoctor:
 		return m.onDoctorKey(k)
+	case modeInfo:
+		return m.onInfoKey(k)
 	case modeAddName, modeAddEmail:
 		return m.onInputKey(k)
 	case modeConfirm:
@@ -55,9 +62,9 @@ func (m Model) onListKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "down", "j":
 		m.selected = max(min(m.selected+1, len(m.snap.Rows)-1), 0)
 	case "?":
-		m.mode = modeHelp
-		m.pane.SetContent(strings.Join(m.helpLines(), "\n"))
-		m.pane.GotoTop()
+		return m.openPane(modeHelp), nil
+	case "i":
+		return m.openPane(modeInfo), nil
 	case "A":
 		return m.toggleDuplicates()
 	case "r":
@@ -123,19 +130,20 @@ func (m Model) startJob(job, toast string, cmd tea.Cmd) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) onHelpKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch k.String() {
-	case "?", "esc", "q", "enter":
-		m.mode = modeList
-		return m, nil
-	}
-	var cmd tea.Cmd
-	m.pane, cmd = m.pane.Update(k)
-	return m, cmd
+	return m.onPaneKey(k, "?", "esc", "q", "enter")
 }
 
 func (m Model) onDoctorKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch k.String() {
-	case "esc", "q", "d":
+	return m.onPaneKey(k, "esc", "q", "d")
+}
+
+func (m Model) onInfoKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	return m.onPaneKey(k, "i", "esc", "q", "enter")
+}
+
+// onPaneKey closes the open pane on one of the close keys, else scrolls it.
+func (m Model) onPaneKey(k tea.KeyMsg, closeKeys ...string) (tea.Model, tea.Cmd) {
+	if slices.Contains(closeKeys, k.String()) {
 		m.mode = modeList
 		return m, nil
 	}
@@ -146,14 +154,14 @@ func (m Model) onDoctorKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m Model) startAdd() (tea.Model, tea.Cmd) {
 	m.mode = modeAddName
-	m.input = newInput("name (a-z, 0-9, -)")
+	m.input = m.newInput("name (a-z, 0-9, -)")
 	return m, textinput.Blink
 }
 
-func newInput(placeholder string) textinput.Model {
+func (m Model) newInput(placeholder string) textinput.Model {
 	in := textinput.New()
 	in.Placeholder = placeholder
-	in.Width = inputWidth
+	in.Width = m.inputWidth()
 	in.Focus()
 	return in
 }
@@ -178,7 +186,7 @@ func (m Model) submitInput() (tea.Model, tea.Cmd) {
 			return m.withToast(err.Error()), nil
 		}
 		m.addName, m.mode, m.toast = value, modeAddEmail, ""
-		m.input = newInput("email of the Claude account")
+		m.input = m.newInput("email of the Claude account")
 		return m, textinput.Blink
 	}
 	if !strings.Contains(value, "@") {

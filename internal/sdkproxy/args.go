@@ -8,6 +8,9 @@ const (
 	flagInput       = "--input-format"
 	flagResume      = "--resume"
 	flagReplayUsers = "--replay-user-messages"
+	// flagAllowSwitch lets a --print claude continue a conversation that
+	// another account started (Claude Code 2.1.345+ refuses otherwise).
+	flagAllowSwitch = "--allow-account-switch"
 	noProxyEnv      = "CCM_NO_PROXY"
 )
 
@@ -60,9 +63,11 @@ func Enabled(args, env []string, autoSwitch bool) bool {
 
 // ResumeArgs returns a copy of args that resumes sessionID: every existing
 // --resume/-r/--session-id/--resume-session-at/--continue/-c/--fork-session
-// is dropped and "--resume <sessionID>" appended. args is not modified.
+// is dropped and "--resume <sessionID>" appended, with --allow-account-switch
+// (the session may belong to the account that ran it before). args is not
+// modified.
 func ResumeArgs(args []string, sessionID string) []string {
-	out := make([]string, 0, len(args)+2)
+	out := make([]string, 0, len(args)+3)
 	for i := 0; i < len(args); i++ {
 		name, _, hasEq := strings.Cut(args[i], "=")
 		takesValue, isSession := sessionFlags[name]
@@ -73,6 +78,9 @@ func ResumeArgs(args []string, sessionID string) []string {
 		if takesValue && !hasEq && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
 			i++ // skip the flag's value
 		}
+	}
+	if !hasFlag(out, flagAllowSwitch) {
+		out = append(out, flagAllowSwitch)
 	}
 	return append(out, flagResume, sessionID)
 }

@@ -1,6 +1,8 @@
 package autoswitch
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -119,5 +121,40 @@ func TestParseResetRejectsGarbage(t *testing.T) {
 		if got, ok := ParseReset(s, now); ok {
 			t.Errorf("%q parsed as %v", s, got)
 		}
+	}
+}
+
+func TestDetectRefused(t *testing.T) {
+	const line = `{"type":"assistant","isApiErrorMessage":true,"error":"authentication_failed","timestamp":"2026-12-24T08:38:01.000Z","message":{"content":[{"type":"text","text":"Login reached its time limit · Please run /login"}]}%s}`
+	tests := []struct {
+		name, line string
+		want       bool
+	}{
+		{"refused login", fmt.Sprintf(line, ""), true},
+		{"subagent", fmt.Sprintf(line, `,"isSidechain":true`), false},
+		{"quoted in a reply", `{"type":"assistant","message":{"content":[{"type":"text","text":"\"error\":\"authentication_failed\""}]}}`, false},
+		{"billing", strings.Replace(fmt.Sprintf(line, ""), "authentication_failed", "billing_error", 1), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l, ok := DetectRefused([]byte(tt.line))
+			if ok != tt.want || l.LoginRefused != tt.want || (ok && l.At.IsZero()) {
+				t.Fatalf("got %+v ok=%v", l, ok)
+			}
+			if _, limit := DetectLimit([]byte(tt.line)); limit {
+				t.Fatal("reported as a usage limit")
+			}
+		})
+	}
+}
+
+func TestDetectRefusedReadsAnUnpaidSubscription(t *testing.T) {
+	line := `{"type":"assistant","isApiErrorMessage":true,"error":"oauth_org_not_allowed","message":{"content":[{"type":"text","text":"Claude Code can't use your Claude subscription, usually because a payment is past due"}]}}`
+	l, ok := DetectRefused([]byte(line))
+	if !ok || !l.PaymentDue || l.LoginRefused {
+		t.Fatalf("got %+v %v", l, ok)
+	}
+	if _, ok := DetectRefused([]byte(`{"type":"user","message":{"content":"what is oauth_org_not_allowed?"}}`)); ok {
+		t.Fatal("matched ordinary text")
 	}
 }

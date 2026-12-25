@@ -15,6 +15,8 @@ const (
 	headerHead = "ACCOUNT\tEMAIL\tPLAN\t5H USED\t5H LEFT\t5H RESET\t7D USED\t7D LEFT\t7D RESET"
 	modelCols  = "\t7D OPUS\t7D SONNET"
 	headerTail = "\tTODAY TOK\tSTATE"
+	allLabel   = "ALL  "
+	partSep    = " · "
 )
 
 func hasModelWindows(rows []Row) bool {
@@ -59,7 +61,8 @@ func rowLine(r Row, now time.Time, withModels bool) string {
 	return strings.Join(cols, "\t")
 }
 
-func allLine(c usage.Combined, now time.Time) string {
+// allParts are the figures of the ALL line.
+func allParts(c usage.Combined, now time.Time) []string {
 	pct := func(left float64) string {
 		if c.Counted == 0 {
 			return naText
@@ -80,11 +83,28 @@ func allLine(c usage.Combined, now time.Time) string {
 	if c.Today != (tokens.Tokens{}) {
 		parts = append(parts, fmt.Sprintf("today %s/%s in/out, %s cache", humanize(c.Today.Input), humanize(c.Today.Output), humanize(c.Today.CacheRead+c.Today.CacheWrite)))
 	}
-	return "ALL  " + strings.Join(parts, " · ")
+	return parts
 }
 
-// Render builds the status table, the ALL line and any link warnings.
-func Render(rows []Row, c usage.Combined, now time.Time) string {
+// warnings lists what went wrong besides the accounts' own states.
+func warnings(rows []Row, c usage.Combined) []string {
+	var out []string
+	if c.TodayErr != "" {
+		out = append(out, "⚠ token scan failed")
+	}
+	for _, r := range rows {
+		if r.LinkErr != "" {
+			out = append(out, fmt.Sprintf("⚠ %s: link check failed — run ccm doctor", r.Account))
+		}
+		for _, item := range r.LinkWarnings {
+			out = append(out, fmt.Sprintf("⚠ %s: %s is no longer shared — run ccm doctor", r.Account, item))
+		}
+	}
+	return out
+}
+
+// tableText is the accounts table, one line per account.
+func tableText(rows []Row, now time.Time) string {
 	var b strings.Builder
 	tw := tabwriter.NewWriter(&b, 0, 0, tabPad, ' ', 0)
 	withModels := hasModelWindows(rows)
@@ -97,17 +117,12 @@ func Render(rows []Row, c usage.Combined, now time.Time) string {
 		fmt.Fprintln(tw, rowLine(r, now, withModels))
 	}
 	_ = tw.Flush()
-	b.WriteString(allLine(c, now) + "\n")
-	if c.TodayErr != "" {
-		b.WriteString("⚠ token scan failed\n")
-	}
-	for _, r := range rows {
-		if r.LinkErr != "" {
-			fmt.Fprintf(&b, "⚠ %s: link check failed — run ccm doctor\n", r.Account)
-		}
-		for _, item := range r.LinkWarnings {
-			fmt.Fprintf(&b, "⚠ %s: %s is no longer shared — run ccm doctor\n", r.Account, item)
-		}
-	}
 	return b.String()
+}
+
+// Render builds the status table, the ALL line and any link warnings, on
+// lines as long as they need to be (for pipes and wide terminals).
+func Render(rows []Row, c usage.Combined, now time.Time) string {
+	lines := append([]string{allLabel + strings.Join(allParts(c, now), partSep)}, warnings(rows, c)...)
+	return tableText(rows, now) + strings.Join(lines, "\n") + "\n"
 }

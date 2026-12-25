@@ -66,6 +66,17 @@ ccm worker list
 
 On a worker, plain `claude` starts on the worker account with the most room, judged from cached usage, and with your hub's default Claude args (`ccm config show`). `worker add/sync` copies those args to the worker. If they include `--dangerously-skip-permissions`, every plain `claude` on the worker runs without permission prompts, including ones started by scripts. `ccm inbox2` or `ccm use inbox2` still picks an account explicitly.
 
+## Shared usage
+
+The hub and its workers share what they know about each account's usage, so all of them see the newest numbers and they do not all ask the usage API.
+
+- **When:** while `ccm <name>`, the dashboard, or an auto-switched T3 or SDK session is open on the hub, the hub trades readings with every worker over SSH about once a minute, and within seconds of a limit hit on the hub. A limit hit on a worker reaches the other Macs within about a minute. `ccm status` and the status line on the hub also ask the workers before they fetch, and send them what they fetched.
+- **Which accounts match:** accounts are matched by email. Names can differ between Macs, and `main` and a named account of the same login both get the reading. The same email in two organizations is kept apart, because each has its own quota.
+- **What is sent:** usage percentages, reset times, the time of the reading or limit hit, the email and the account id. Tokens, account names, login state and error messages are not sent. An account that is logged out on a Mac stays logged out there.
+- **When the hub is asleep** or none of these is open on it, each worker uses its last shared readings for a few more minutes and then fetches for itself, as it would without a hub.
+- **Turning it on:** there is nothing to set up, but every worker needs a ccm with this feature. Run `ccm worker sync --all` after updating the hub. An older worker is left alone.
+- **Problems:** `ccm worker status` says which worker usage could not be shared with, and why. A worker that cannot be reached is tried again after 2, 5, then every 10 minutes. Macs whose clocks differ by more than 30 seconds do not share: turn on "Set time and date automatically" on both.
+
 ## Notes
 
 - **Logins on workers are files.** Over SSH the macOS Keychain is locked, so Claude Code keeps each login in that account's `.credentials.json` (mode 0600). ccm reads it there; it never writes it.

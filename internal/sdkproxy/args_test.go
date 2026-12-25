@@ -45,13 +45,14 @@ func TestResumeArgsReplacesSessionFlags(t *testing.T) {
 	cases := []struct {
 		in, want []string
 	}{
-		{[]string{"--verbose"}, []string{"--verbose", "--resume", "S"}},
-		{[]string{"--resume", "old", "--verbose"}, []string{"--verbose", "--resume", "S"}},
-		{[]string{"--resume=old", "-r", "x", "--model", "m"}, []string{"--model", "m", "--resume", "S"}},
-		{[]string{"--session-id", "u", "--continue", "--fork-session", "-c"}, []string{"--resume", "S"}},
-		{[]string{"--resume", "--verbose"}, []string{"--verbose", "--resume", "S"}},
-		{[]string{"--resume", "old", "--resume-session-at", "m-1", "--verbose"}, []string{"--verbose", "--resume", "S"}},
-		{[]string{"--resume-session-at=m-1", "--model", "m"}, []string{"--model", "m", "--resume", "S"}},
+		{[]string{"--verbose"}, []string{"--verbose", "--allow-account-switch", "--resume", "S"}},
+		{[]string{"--resume", "old", "--verbose"}, []string{"--verbose", "--allow-account-switch", "--resume", "S"}},
+		{[]string{"--resume=old", "-r", "x", "--model", "m"}, []string{"--model", "m", "--allow-account-switch", "--resume", "S"}},
+		{[]string{"--session-id", "u", "--continue", "--fork-session", "-c"}, []string{"--allow-account-switch", "--resume", "S"}},
+		{[]string{"--resume", "--verbose"}, []string{"--verbose", "--allow-account-switch", "--resume", "S"}},
+		{[]string{"--resume", "old", "--resume-session-at", "m-1", "--verbose"}, []string{"--verbose", "--allow-account-switch", "--resume", "S"}},
+		{[]string{"--resume-session-at=m-1", "--model", "m"}, []string{"--model", "m", "--allow-account-switch", "--resume", "S"}},
+		{[]string{"--allow-account-switch", "-r", "x"}, []string{"--allow-account-switch", "--resume", "S"}},
 	}
 	for _, c := range cases {
 		in := append([]string(nil), c.in...)

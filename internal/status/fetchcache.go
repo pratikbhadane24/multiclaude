@@ -3,6 +3,7 @@ package status
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pratikbhadane24/multiclaude/internal/paths"
@@ -14,7 +15,7 @@ const (
 	// MinFetchInterval is the least time between two usage requests for one
 	// account, across every ccm process; sooner callers get the cached result.
 	MinFetchInterval = 3 * time.Minute
-	// ErrorBackoff is the wait after a failed fetch other than a 429.
+	// ErrorBackoff is the wait after a failed fetch other than a 429 or 401.
 	ErrorBackoff = 2 * time.Minute
 )
 
@@ -34,6 +35,12 @@ type CachedFetch struct {
 	now   func() time.Time
 	// force skips MinFetchInterval (never the backoff).
 	force bool
+	// Set by Polling, Before and LoginCheck (see poll.go).
+	polling  bool
+	before   func(context.Context)
+	hasLogin func(context.Context, registry.Account) bool
+	once     sync.Once
+	fetched  atomic.Bool
 
 	mu  sync.Mutex
 	err error
@@ -65,11 +72,19 @@ func (c *CachedFetch) setErr(err error) {
 // limit mark landing during the request survives (see mergeFetch).
 func (c *CachedFetch) Fetch(ctx context.Context, a registry.Account) usage.AccountUsage {
 	started := c.now()
-	prev, has := c.load(a.Name)
-	if has && c.servable(prev, started) {
+	prev, ok := c.current(ctx, a, started)
+	if ok && !c.lostLogin(ctx, a, prev) {
 		return fromCacheEntry(prev, started)
 	}
-	res := c.fetch(ctx, a)
+	res := usage.AccountUsage{Account: a.Name, Email: a.Email, State: usage.StateLoggedOut}
+	if !ok {
+		res = c.fetch(ctx, a)
+	}
+	if res.Usage != nil {
+		at := started.UTC()
+		res.FetchedAt = &at
+		c.fetched.Store(true)
+	}
 	var next CacheAccount
 	err := updateCache(c.paths, func(old Cache) Cache {
 		next = mergeFetch(indexByName(old.Accounts)[a.Name], a.Name, res, started)
@@ -79,10 +94,10 @@ func (c *CachedFetch) Fetch(ctx context.Context, a registry.Account) usage.Accou
 		c.setErr(err)
 		next = mergeFetch(prev, a.Name, res, started)
 	}
-	if res.State == usage.StateAPIError || markActive(next, started) {
-		return fromCacheEntry(next, started)
+	if res.State == usage.StateAPIError || markActive(next, started) || loginMarked(next) {
+		return withPaymentDue(fromCacheEntry(next, started), prev, started)
 	}
-	return res
+	return withPaymentDue(res, prev, started)
 }
 
 func (c *CachedFetch) load(name string) (CacheAccount, bool) {
@@ -94,25 +109,27 @@ func (c *CachedFetch) load(name string) (CacheAccount, bool) {
 	return e, ok
 }
 
-// servable: in backoff (always), or fetched successfully within
-// MinFetchInterval with no failure since (unless forced).
+// servable: in backoff (always), or fetched successfully within maxAge with
+// no failure since (unless forced). A failure here does not count against a
+// reading from another Mac.
 func (c *CachedFetch) servable(e CacheAccount, now time.Time) bool {
 	if e.BackoffUntil != nil && now.Before(*e.BackoffUntil) {
 		return true
 	}
-	if c.force || !e.hasLastGood() || e.LastError != "" {
+	if c.force || !e.hasLastGood() || (e.LastError != "" && !e.Borrowed) {
 		return false
 	}
 	age := now.Sub(*e.FetchedAt)
-	return age >= 0 && age < MinFetchInterval
+	return age >= 0 && age < c.maxAge(e)
 }
 
-// backoffFor is the wait after a failed fetch and the next 429 step.
+// backoffFor is the wait after a failed fetch and the next step.
 func backoffFor(step int, res usage.AccountUsage) (time.Duration, int) {
-	if !res.RateLimited {
+	ladder := failureLadder(res)
+	if ladder == nil {
 		return ErrorBackoff, step
 	}
-	wait := RateLimitBackoff[min(step, len(RateLimitBackoff)-1)]
+	wait := ladder[min(step, len(ladder)-1)]
 	return max(wait, res.RetryAfter), step + 1
 }
 
@@ -126,14 +143,14 @@ func firstNonEmpty(a, b string) string {
 // nextCacheEntry is prev updated with one fetch result. A failure keeps the
 // last good usage and backs off; logged-out clears the entry.
 func nextCacheEntry(prev CacheAccount, name string, res usage.AccountUsage, now time.Time) CacheAccount {
-	email := firstNonEmpty(res.Email, prev.Email)
+	email := knownEmail(prev, res)
 	switch res.State {
 	case usage.StateLoggedOut:
 		return CacheAccount{Name: name, Email: email, State: string(usage.StateLoggedOut)}
 	case usage.StateOK, usage.StateExpiredRefreshed:
 		e := toCacheAccount(Row{AccountUsage: res})
 		at := now.UTC()
-		e.Name, e.Email, e.FetchedAt = name, email, &at
+		e.Name, e.Email, e.FetchedAt, e.Unchanged = name, email, &at, unchangedSince(prev, e)
 		return e
 	}
 	e := prev
@@ -166,13 +183,23 @@ func withEntry(c Cache, e CacheAccount) Cache {
 }
 
 // fromCacheEntry turns an entry back into a fetch result: last good usage
-// (marked stale after a failure), or the error when there is none.
+// (marked stale after a failure), logged out, or the error when there is none.
 func fromCacheEntry(e CacheAccount, now time.Time) usage.AccountUsage {
-	au := usage.AccountUsage{Account: e.Name, Email: e.Email, Plan: e.Plan, AccountUUID: e.LoginID,
+	return withPaymentDue(readEntry(e, now), e, now)
+}
+
+// readEntry is fromCacheEntry before a payment mark is applied.
+func readEntry(e CacheAccount, now time.Time) usage.AccountUsage {
+	e = withoutOwnFailure(e, now)
+	au := usage.AccountUsage{Account: e.Name, Email: e.Email, Plan: e.Plan, AccountUUID: e.LoginID, FetchedAt: e.FetchedAt,
 		Err: e.LastError, RateLimited: e.RateLimited}
 	if e.BackoffUntil != nil && now.Before(*e.BackoffUntil) {
 		at := *e.BackoffUntil
 		au.RetryAt, au.RetryIn = &at, at.Sub(now)
+	}
+	if e.State == string(usage.StateLoggedOut) {
+		au.State = usage.StateLoggedOut
+		return au
 	}
 	if !e.hasLastGood() {
 		au.State = usage.StateAPIError

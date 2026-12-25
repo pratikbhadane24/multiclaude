@@ -65,7 +65,7 @@ func (a *App) collectUsage(ctx context.Context, accts []registry.Account, need b
 	cf := a.cachedFetch(false)
 	d := status.Deps{Accounts: accts, Fetch: cf.Fetch, Paths: a.Paths, Now: a.Now, EmailFallback: a.authEmail, ShowDuplicates: true}
 	rows, _ := status.Collect(ctx, d)
-	a.warnCacheErr(cf)
+	a.finishFetch(cf)
 	list := make([]usage.AccountUsage, len(rows))
 	for i, r := range rows {
 		list[i] = r.AccountUsage

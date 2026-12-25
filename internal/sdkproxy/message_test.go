@@ -121,18 +121,6 @@ func TestResumeLineFallback(t *testing.T) {
 	}
 }
 
-func TestResumeNote(t *testing.T) {
-	if got := resumeNote("", "a", "b"); !strings.Contains(got, "switched from a to b") || strings.Contains(got, "{") {
-		t.Fatalf("%q", got)
-	}
-	if got := resumeNote("", "a", "a"); got != ResumeResetPrompt {
-		t.Fatalf("%q", got)
-	}
-	if got := resumeNote("custom {from}", "a", "b"); got != "custom {from}" {
-		t.Fatalf("%q", got)
-	}
-}
-
 func TestCurrentAccountAndEnv(t *testing.T) {
 	p := paths.Paths{Home: "/home", ClaudeDir: "/home/.claude"}
 	accts := []registry.Account{{Name: "main"}, {Name: "work", Dir: "/acc/work"}}

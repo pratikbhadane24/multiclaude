@@ -9,6 +9,7 @@ import (
 	"github.com/pratikbhadane24/multiclaude/internal/auth"
 	"github.com/pratikbhadane24/multiclaude/internal/browser"
 	"github.com/pratikbhadane24/multiclaude/internal/registry"
+	"github.com/pratikbhadane24/multiclaude/internal/status"
 )
 
 const allFlag = "--all"
@@ -39,6 +40,12 @@ func (a *App) loginOne(ctx context.Context, acct registry.Account) int {
 	}
 	if err != nil {
 		return a.errorf("%v", err)
+	}
+	if err := status.ClearLoggedOut(a.Paths, acct.Name); err != nil {
+		a.warnf("%s stays marked logged out until its usage is next fetched: %v", acct.Name, err)
+	}
+	if err := status.ClearPaymentDue(a.Paths, acct.Name); err != nil {
+		a.warnf("%s may stay marked payment due for a while: %v", acct.Name, err)
 	}
 	a.printf("Logged in %s as %s.\n", acct.Name, st.Email)
 	return ExitOK

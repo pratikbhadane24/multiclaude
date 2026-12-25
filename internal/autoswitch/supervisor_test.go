@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pratikbhadane24/multiclaude/internal/consts"
 	"github.com/pratikbhadane24/multiclaude/internal/registry"
+	"github.com/pratikbhadane24/multiclaude/internal/status"
 )
 
 // fakeProc exits with code when Exit is called or when it receives exitOn.
@@ -49,9 +51,12 @@ func (p *fakeProc) sent() []syscall.Signal {
 
 // step scripts one claude run: it hits a limit, or exits with code.
 type step struct {
-	limit  bool
-	code   int
-	exitOn syscall.Signal
+	limit bool
+	login bool // the login is refused (instead of a limit)
+	// userExit ends the run shortly after, as a user quitting claude would.
+	userExit bool
+	code     int
+	exitOn   syscall.Signal
 	// elapse advances the fake clock when the run starts (its run time).
 	elapse time.Duration
 	// session is the transcript the limit is seen in ("" = unknown).
@@ -65,18 +70,20 @@ type launchRec struct {
 
 // harness wires fakes for every Deps field.
 type harness struct {
-	steps    []step
-	procs    []*fakeProc
-	launches []launchRec
-	marked   []string
-	waits    []time.Duration
-	tailed   []string
-	now      time.Time
-	pick     func(exclude []string) (registry.Account, bool)
-	reset    func() (registry.Account, time.Time, bool)
-	startErr error
-	err      bytes.Buffer
-	mu       sync.Mutex
+	steps     []step
+	procs     []*fakeProc
+	launches  []launchRec
+	marked    []string
+	waits     []time.Duration
+	tailed    []string
+	now       time.Time
+	pick      func(exclude []string) (registry.Account, bool)
+	reset     func() (registry.Account, time.Time, bool)
+	freeAt    time.Time // when the reset announced last frees its account
+	loggedOut []string
+	startErr  error
+	err       bytes.Buffer
+	mu        sync.Mutex
 }
 
 func (h *harness) deps() Deps {
@@ -85,18 +92,46 @@ func (h *harness) deps() Deps {
 		RelaunchArgs: func(a registry.Account, id, prompt string) []string { return []string{"--resume", id, prompt} },
 		ProjectDir:   func(a registry.Account) string { return "/t/" + a.Name },
 		Tail:         h.tail,
-		Pick: func(ex []string, _ time.Time) (registry.Account, bool) {
-			return h.pick(append([]string(nil), ex...))
-		},
-		NextReset: func(time.Time) (registry.Account, time.Time, bool) { return h.reset() },
-		Mark: func(a registry.Account, _ Limit, _ time.Time) error {
+		Pick:         h.choose,
+		Mark: func(a registry.Account, _ Limit, now time.Time) (time.Time, error) {
 			h.marked = append(h.marked, a.Name)
+			return now.Add(UnknownResetHold), nil
+		},
+		MarkLoggedOut: func(a registry.Account) error {
+			h.loggedOut = append(h.loggedOut, a.Name)
 			return nil
 		},
 		Now:   func() time.Time { h.mu.Lock(); defer h.mu.Unlock(); return h.now },
 		After: h.after,
 		Err:   &h.err,
 	}
+}
+
+// choose asks pick (told the held accounts); with none free it announces the
+// reset account, which is free from its reset + ResetGrace on.
+func (h *harness) choose(held status.Holds, now time.Time) (status.SwitchChoice, error) {
+	var ex []string
+	for _, m := range []map[string]time.Time{held.Limited, held.LoggedOut} {
+		for name, until := range m {
+			if now.Before(until) {
+				ex = append(ex, name)
+			}
+		}
+	}
+	if a, ok := h.pick(ex); ok {
+		return status.SwitchChoice{Account: a, Found: true}, nil
+	}
+	a, at, ok := h.reset()
+	if !ok {
+		return status.SwitchChoice{}, nil
+	}
+	if !h.freeAt.IsZero() && !now.Before(h.freeAt) {
+		h.freeAt = time.Time{}
+		return status.SwitchChoice{Account: a, Found: true}, nil
+	}
+	free := at.Add(status.ResetGrace)
+	h.freeAt = free
+	return status.SwitchChoice{WaitUntil: &free}, nil
 }
 
 func (h *harness) start(a registry.Account, args []string) (Proc, error) {
@@ -111,8 +146,11 @@ func (h *harness) start(a registry.Account, args []string) (Proc, error) {
 	h.mu.Unlock()
 	p := newFakeProc(st.exitOn)
 	h.procs = append(h.procs, p)
-	if !st.limit {
+	if !st.limit && !st.login {
 		p.Exit(st.code)
+	}
+	if st.userExit {
+		time.AfterFunc(graceDelay, func() { p.Exit(st.code) })
 	}
 	return p, nil
 }
@@ -124,6 +162,9 @@ func (h *harness) tail(_, id string, _ Owner) Follower {
 	return func(ctx context.Context, onLimit func(Limit)) {
 		if i < len(h.steps) && h.steps[i].limit {
 			onLimit(Limit{Text: "You've hit your 5-hour limit", Session: h.steps[i].session})
+		}
+		if i < len(h.steps) && h.steps[i].login {
+			onLimit(Limit{Text: "Login expired", LoginRefused: true})
 		}
 		<-ctx.Done()
 	}
@@ -187,7 +228,7 @@ func TestRunSwitchesOnLimitAndResumes(t *testing.T) {
 	if code != 0 || len(h.launches) != 2 || h.launches[1].acct != "b" {
 		t.Fatalf("code=%d launches=%+v", code, h.launches)
 	}
-	want := BuildResumePrompt("a", "b", false, "")
+	want := consts.ResumePrompt
 	if args := h.launches[1].args; args[0] != "--resume" || args[1] != sid || args[2] != want {
 		t.Fatalf("relaunch args %q", args)
 	}
@@ -264,10 +305,10 @@ func TestRunAllLimitedWaitsForResetThenResumes(t *testing.T) {
 	if code != 0 || len(h.launches) != 2 || h.launches[1].acct != "b" {
 		t.Fatalf("code=%d launches=%+v", code, h.launches)
 	}
-	if h.waits[len(h.waits)-1] != 2*time.Hour+ResetSlack {
+	if h.waits[len(h.waits)-1] != 2*time.Hour+status.ResetGrace {
 		t.Fatalf("waits %v", h.waits)
 	}
-	if h.launches[1].args[2] != ResetResumePrompt {
+	if h.launches[1].args[2] != consts.ResumePrompt {
 		t.Fatalf("prompt %q", h.launches[1].args[2])
 	}
 	if !strings.Contains(h.err.String(), "ccm: all accounts are limited — next reset ") {
@@ -280,7 +321,7 @@ func TestRunAllLimitedUnknownResetGivesUp(t *testing.T) {
 
 	code := Run(context.Background(), h.deps(), acct("a"), nil, sid)
 
-	if code != 128+int(syscall.SIGINT) || !strings.Contains(h.err.String(), "next reset unknown") {
+	if code != 128+int(syscall.SIGINT) || !strings.Contains(h.err.String(), "no reset is known") {
 		t.Fatalf("code=%d err=%q", code, h.err.String())
 	}
 }
@@ -296,7 +337,10 @@ func TestRunWaitCancelledExits130(t *testing.T) {
 		return h.after(d)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	d.Mark = func(registry.Account, Limit, time.Time) error { cancel(); return nil }
+	d.Mark = func(_ registry.Account, _ Limit, now time.Time) (time.Time, error) {
+		cancel()
+		return now.Add(time.Hour), nil
+	}
 
 	code := Run(ctx, d, acct("a"), nil, sid)
 
@@ -327,7 +371,9 @@ func TestRunStartErrorReported(t *testing.T) {
 func TestRunMarkErrorIsWarningOnly(t *testing.T) {
 	h := &harness{steps: []step{{limit: true, exitOn: syscall.SIGINT}, {code: 0}}, pick: pickFrom("b"), reset: noReset}
 	d := h.deps()
-	d.Mark = func(registry.Account, Limit, time.Time) error { return errors.New("locked") }
+	d.Mark = func(_ registry.Account, _ Limit, now time.Time) (time.Time, error) {
+		return now.Add(time.Hour), errors.New("locked")
+	}
 
 	if code := Run(context.Background(), d, acct("a"), nil, sid); code != 0 || !strings.Contains(h.err.String(), "warning") {
 		t.Fatalf("code=%d err=%q", code, h.err.String())
@@ -357,5 +403,21 @@ func TestRunResumesTheSessionTheLimitWasSeenIn(t *testing.T) {
 	}
 	if fmt.Sprint(h.tailed) != fmt.Sprint([]string{sid, cleared}) {
 		t.Fatalf("tailed %v", h.tailed)
+	}
+}
+
+func TestRunRelaunchesThroughStartRelaunch(t *testing.T) {
+	h := &harness{steps: []step{{limit: true, exitOn: syscall.SIGINT}, {code: 0}}, pick: pickFrom("a", "b"), reset: noReset}
+	d := h.deps()
+	var relaunched []string
+	d.StartRelaunch = func(a registry.Account, args []string) (Proc, error) {
+		relaunched = append(relaunched, a.Name)
+		return h.start(a, args)
+	}
+
+	code := Run(context.Background(), d, acct("a"), []string{"--session-id", sid}, sid)
+
+	if code != 0 || len(h.launches) != 2 || len(relaunched) != 1 || relaunched[0] != "b" {
+		t.Fatalf("code=%d launches=%+v relaunched=%v", code, h.launches, relaunched)
 	}
 }

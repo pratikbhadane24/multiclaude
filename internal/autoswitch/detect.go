@@ -14,7 +14,16 @@ import (
 // usage-limit API error.
 const rateLimitError = "rate_limit"
 
-// Limit is one detected usage-limit hit.
+// loginRefusedError is the "error" value for a login that is expired, revoked
+// or missing ("Login expired · Please run /login").
+const loginRefusedError = "authentication_failed"
+
+// paymentDueError is the "error" value when claude may not use the account's
+// subscription ("… usually because a payment is past due").
+const paymentDueError = "oauth_org_not_allowed"
+
+// Limit is one detected usage-limit hit (or refused login): a reason to leave
+// the account.
 type Limit struct {
 	// Text is the error message shown to the user.
 	Text string
@@ -27,6 +36,12 @@ type Limit struct {
 	// Session is the id of the transcript the line was read from ("" when
 	// unknown); set by DirTail.
 	Session string
+	// LoginRefused is true when the account's login was refused instead; only
+	// Text, At and Session are set then.
+	LoginRefused bool
+	// PaymentDue is true when claude refused the account's subscription for a
+	// missing payment instead; set like LoginRefused.
+	PaymentDue bool
 }
 
 // limitPhrases match a usage-limit message when the error field is absent.
@@ -72,6 +87,24 @@ func DetectLimit(line []byte) (Limit, bool) {
 	at, _ := time.Parse(time.RFC3339Nano, e.Timestamp) // zero when absent
 	weekly := strings.Contains(strings.ToLower(text), "weekly")
 	return Limit{Text: text, Reset: resetText(text), Weekly: weekly, At: at}, true
+}
+
+// DetectRefused reports whether one transcript JSONL line says, in the main
+// conversation, that the account's login or its subscription was refused.
+func DetectRefused(line []byte) (Limit, bool) {
+	if !bytes.Contains(line, []byte(loginRefusedError)) && !bytes.Contains(line, []byte(paymentDueError)) {
+		return Limit{}, false
+	}
+	var e transcriptEntry
+	if json.Unmarshal(line, &e) != nil || !e.IsAPIError || e.IsSidechain {
+		return Limit{}, false
+	}
+	if e.Error != loginRefusedError && e.Error != paymentDueError {
+		return Limit{}, false
+	}
+	at, _ := time.Parse(time.RFC3339Nano, e.Timestamp) // zero when absent
+	return Limit{Text: contentText(e.Message.Content), At: at,
+		LoginRefused: e.Error == loginRefusedError, PaymentDue: e.Error == paymentDueError}, true
 }
 
 func isLimitText(text string) bool {

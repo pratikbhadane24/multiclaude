@@ -27,9 +27,6 @@ func CachedUsage(p paths.Paths, names []string, now time.Time) ([]usage.AccountU
 			continue
 		}
 		out[i] = fromCacheEntry(e, now)
-		if e.State == string(usage.StateLoggedOut) {
-			out[i].State = usage.StateLoggedOut
-		}
 	}
 	return out, nil
 }
@@ -45,7 +42,7 @@ type LimitMark struct {
 
 // MarkLimited records m in the usage cache under the cache lock: the hit
 // window becomes fully used and the state limited, for the account and every
-// cached entry of the same login. Other fields and fetch state are kept, so
+// logged-in cached entry of the same login. Other fields and fetch state are kept, so
 // only a fetch started after the mark replaces it with fresh data.
 func MarkLimited(p paths.Paths, m LimitMark) error {
 	at := time.Now()
@@ -54,7 +51,7 @@ func MarkLimited(p paths.Paths, m LimitMark) error {
 		next.Accounts = make([]CacheAccount, 0, len(old.Accounts)+1)
 		target, found := indexByName(old.Accounts)[m.Name]
 		for _, a := range old.Accounts {
-			if a.Name == m.Name || (found && sameCachedLogin(a, target)) {
+			if a.Name == m.Name || (found && a.State != string(usage.StateLoggedOut) && sameCachedLogin(a, target)) {
 				a = stampMark(markedEntry(a, m), at)
 			}
 			next.Accounts = append(next.Accounts, a)
@@ -63,6 +60,30 @@ func MarkLimited(p paths.Paths, m LimitMark) error {
 			next.Accounts = append(next.Accounts, stampMark(markedEntry(CacheAccount{Name: m.Name}, m), at))
 		}
 		return next
+	})
+}
+
+// MarkLoggedOut records in the usage cache, under the cache lock, that name's
+// login was refused. Like a fetch that finds no login it clears the entry's
+// usage. The mark stays until a usage fetch started after it succeeds (see
+// markmerge.go), so a login that is fixed becomes usable again by itself.
+func MarkLoggedOut(p paths.Paths, name string) error {
+	at := time.Now()
+	return updateCache(p, func(old Cache) Cache {
+		e := CacheAccount{Name: name, Email: indexByName(old.Accounts)[name].Email, State: string(usage.StateLoggedOut)}
+		return withEntry(old, stampMark(e, at))
+	})
+}
+
+// ClearLoggedOut forgets that name was logged out, after a successful login,
+// so it can be chosen at once. Any other entry is left as it is.
+func ClearLoggedOut(p paths.Paths, name string) error {
+	return updateCache(p, func(old Cache) Cache {
+		e, ok := indexByName(old.Accounts)[name]
+		if !ok || e.State != string(usage.StateLoggedOut) {
+			return old
+		}
+		return withEntry(old, CacheAccount{Name: name, Email: e.Email})
 	})
 }
 

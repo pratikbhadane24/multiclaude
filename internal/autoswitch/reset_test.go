@@ -63,32 +63,35 @@ func TestMarkLimitUnparsedResetMarksOneHour(t *testing.T) {
 	p := setup(t, []string{"a"}, status.CacheAccount{Name: "a", FiveHourUsed: pf(50), FiveHourResetsAt: tp(-2 * time.Hour), State: "ok"})
 
 	// Act
-	err := MarkLimit(p, "a", Limit{Reset: "whenever"}, pickNow)
+	at, err := MarkLimit(p, "a", Limit{Reset: "whenever"}, pickNow)
 
 	// Assert
-	assertFiveHourReset(t, p, err, pickNow.Add(time.Hour))
+	assertFiveHourReset(t, p, at, err, pickNow.Add(time.Hour))
 }
 
 func TestMarkLimitNoResetTextMarksOneHour(t *testing.T) {
 	p := setup(t, []string{"a"}, status.CacheAccount{Name: "a", FiveHourUsed: pf(50), FiveHourResetsAt: tp(-2 * time.Hour), State: "ok"})
 
-	err := MarkLimit(p, "a", Limit{}, pickNow)
+	at, err := MarkLimit(p, "a", Limit{}, pickNow)
 
-	assertFiveHourReset(t, p, err, pickNow.Add(time.Hour))
+	assertFiveHourReset(t, p, at, err, pickNow.Add(time.Hour))
 }
 
 func TestMarkLimitParsedResetIsKept(t *testing.T) {
 	p := setup(t, []string{"a"}, status.CacheAccount{Name: "a", FiveHourUsed: pf(50), State: "ok"})
 
-	err := MarkLimit(p, "a", Limit{Reset: "3pm (UTC)"}, pickNow)
+	at, err := MarkLimit(p, "a", Limit{Reset: "3pm (UTC)"}, pickNow)
 
-	assertFiveHourReset(t, p, err, time.Date(2026, 11, 20, 15, 0, 0, 0, time.UTC))
+	assertFiveHourReset(t, p, at, err, time.Date(2026, 11, 20, 15, 0, 0, 0, time.UTC))
 }
 
-func assertFiveHourReset(t *testing.T, p paths.Paths, err error, want time.Time) {
+func assertFiveHourReset(t *testing.T, p paths.Paths, at time.Time, err error, want time.Time) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !at.Equal(want) {
+		t.Fatalf("returned reset %v, want %v", at, want)
 	}
 	cache, err := status.ReadCache(p)
 	if err != nil {

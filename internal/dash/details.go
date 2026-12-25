@@ -7,6 +7,7 @@ import (
 	"github.com/pratikbhadane24/multiclaude/internal/doctor"
 	"github.com/pratikbhadane24/multiclaude/internal/registry"
 	"github.com/pratikbhadane24/multiclaude/internal/status"
+	"github.com/pratikbhadane24/multiclaude/internal/textfit"
 )
 
 const argsConfigError = "launch args: config error — run ccm config show"
@@ -39,8 +40,10 @@ func (m Model) accountDir(name string) string {
 	return acct.Dir
 }
 
-// detailLines describes the selected account.
-func (m Model) detailLines() []string {
+// detailLines describes the selected account, wrapped to the details panel.
+func (m Model) detailLines() []string { return m.detailText(m.innerWidth()) }
+
+func (m Model) detailText(width int) []string {
 	r, ok := m.selectedRow()
 	if !ok {
 		return []string{styleDim.Render("No accounts yet. Press a to add one.")}
@@ -53,26 +56,34 @@ func (m Model) detailLines() []string {
 	if note := status.FetchNote(r); note != "" {
 		state += sep + note
 	}
-	title := []string{styleHeader.Render(r.Account), r.Email, r.Plan, m.accountDir(r.Account)}
-	return []string{
-		joinNonEmpty(title),
-		styleDim.Render("state ") + st.Render(state) + sep + styleDim.Render("refreshed "+age(now, m.lastRefresh)+" ago"),
-		styleDim.Render("5h ") + windowText(status.Window5h(r, now), resetAt(r, true), now) + styleDim.Render(sep+"7d ") + windowText(status.Window7d(r, now), resetAt(r, false), now),
-		m.bestDetail(r),
+	title := nonEmpty([]string{styleHeader.Render(r.Account), r.Email, r.Plan, m.accountDir(r.Account)})
+	facts := [][]string{
+		title,
+		{styleDim.Render("state ") + st.Render(state), styleDim.Render("refreshed " + age(now, m.lastRefresh) + " ago")},
+		{
+			styleDim.Render("5h ") + windowText(status.Window5h(r, now), resetAt(r, true), now),
+			styleDim.Render("7d ") + windowText(status.Window7d(r, now), resetAt(r, false), now),
+		},
+		{m.bestDetail(r)},
 		m.todayDetail(),
-		m.argsLine(r.Account),
-		styleDim.Render("health ") + m.healthText(r.Account),
+		{m.argsLine(r.Account)},
+		m.healthParts(r.Account),
 	}
+	var lines []string
+	for _, f := range facts {
+		lines = append(lines, textfit.Pack(f, sep, width)...)
+	}
+	return lines
 }
 
-func joinNonEmpty(parts []string) string {
+func nonEmpty(parts []string) []string {
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
 		if p != "" {
 			out = append(out, p)
 		}
 	}
-	return strings.Join(out, sep)
+	return out
 }
 
 func resetAt(r status.Row, five bool) *time.Time {
@@ -92,7 +103,7 @@ func windowText(v status.WindowView, reset *time.Time, now time.Time) string {
 	if v.Idle {
 		return styleDim.Render("idle (no window running)")
 	}
-	return windowStyle(v).Render(v.Used+" used") + ", resets " + resetIn(reset, now)
+	return windowStyle(v).Render(v.Used+" used") + ", " + v.Left + " left, resets " + resetIn(reset, now)
 }
 
 // argsLine is the details line for the launch args; a config that cannot be
@@ -107,14 +118,16 @@ func (m Model) argsLine(name string) string {
 
 // todayDetail is today's combined token use: history is shared by every
 // account, so there is no per-account figure.
-func (m Model) todayDetail() string {
+func (m Model) todayDetail() []string {
 	const label = "today (all accounts) "
 	if m.snap.TodayErr != "" {
-		return styleDim.Render(label) + styleBad.Render("error: "+m.snap.TodayErr)
+		return []string{styleDim.Render(label) + styleBad.Render("error: "+oneLine(m.snap.TodayErr))}
 	}
 	t := m.snap.Today
-	return styleDim.Render(label) + "in " + status.FormatTokens(t.Input) + sep + "out " + status.FormatTokens(t.Output) +
-		sep + "cache read " + status.FormatTokens(t.CacheRead) + sep + "cache write " + status.FormatTokens(t.CacheWrite)
+	return []string{
+		styleDim.Render(label) + "in " + status.FormatTokens(t.Input), "out " + status.FormatTokens(t.Output),
+		"cache read " + status.FormatTokens(t.CacheRead), "cache write " + status.FormatTokens(t.CacheWrite),
+	}
 }
 
 func argsText(args []string) string {
@@ -128,10 +141,11 @@ func argsText(args []string) string {
 	return text
 }
 
-// healthText summarises the last doctor run for one account.
-func (m Model) healthText(name string) string {
+// healthParts summarises the last doctor run for one account.
+func (m Model) healthParts(name string) []string {
+	label := styleDim.Render("health ")
 	if m.doctorAt.IsZero() {
-		return styleDim.Render("not checked yet (press d)")
+		return []string{label + styleDim.Render("not checked yet (press d)")}
 	}
 	parts := make([]string, 0, len(healthGroups)+1)
 	for _, g := range healthGroups {
@@ -140,7 +154,8 @@ func (m Model) healthText(name string) string {
 		}
 	}
 	parts = append(parts, styleDim.Render("doctor "+age(m.deps.Now(), m.doctorAt)+" ago"))
-	return strings.Join(parts, sep)
+	parts[0] = label + parts[0]
+	return parts
 }
 
 // groupHealth returns "ok" or the first problem among an account's checks.

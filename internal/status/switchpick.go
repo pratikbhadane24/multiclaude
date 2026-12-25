@@ -133,7 +133,7 @@ type SwitchChoice struct {
 
 // PickSwitch chooses, from the cache only (no network, no Keychain), the
 // registered account to continue a session on. It skips logged-out accounts,
-// accounts limited in the cache, and every login listed in avoid (name ->
+// accounts limited or unpaid in the cache, and every login listed in avoid (name ->
 // limited until) while that time is in the future, together with any account
 // signed in as the same login. Duplicate logins are considered once. The
 // best Score wins (weekly quota expiring soonest first); accounts with no
@@ -149,6 +149,10 @@ func PickSwitch(accts []registry.Account, c Cache, avoid map[string]time.Time, n
 			continue
 		}
 		e := entries[a.Name]
+		if paymentDue(e, now) {
+			wait = earlier(wait, e.PaymentDueUntil)
+			continue
+		}
 		if until, limited := EntryLimitedUntil(e, now); limited {
 			wait = earlier(wait, until)
 			continue

@@ -18,6 +18,7 @@ const (
 	modeList mode = iota
 	modeHelp
 	modeDoctor
+	modeInfo
 	modeAddName
 	modeAddEmail
 	modeConfirm
@@ -27,6 +28,8 @@ const (
 	defaultWidth  = 80
 	defaultHeight = 24
 	inputWidth    = 40
+	// inputChrome is the prompt and cursor an input adds to its width.
+	inputChrome = 3
 )
 
 // Model is the dashboard state. It is a value: Update returns a new Model.
@@ -141,7 +144,7 @@ func (m Model) forward(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch m.mode {
 	case modeAddName, modeAddEmail:
 		m.input, cmd = m.input.Update(msg)
-	case modeDoctor, modeHelp:
+	case modeDoctor, modeHelp, modeInfo:
 		m.pane, cmd = m.pane.Update(msg)
 	}
 	return m, cmd
@@ -154,8 +157,12 @@ func (m Model) resized(w, h int) Model {
 	}
 	m.width, m.height = w, h
 	m.pane.Width, m.pane.Height = w, max(h-paneChrome, 1)
-	return m
+	m.input.Width = m.inputWidth()
+	return m.refillPane()
 }
+
+// inputWidth keeps a text input inside a narrow terminal.
+func (m Model) inputWidth() int { return max(min(inputWidth, m.width-inputChrome), 1) }
 
 func (m Model) withToast(text string) Model {
 	m.toast = text
@@ -201,6 +208,9 @@ func (m Model) withSnapshot(msg snapshotMsg) Model {
 		if r.Account == name {
 			m.selected = i
 		}
+	}
+	if m.mode == modeInfo {
+		m = m.refillPane()
 	}
 	if msg.snap.CacheErr != nil {
 		return m.withToast("usage cache: " + msg.snap.CacheErr.Error())
@@ -249,12 +259,8 @@ func (m Model) onExecDone(msg execDoneMsg) (tea.Model, tea.Cmd) {
 
 func (m Model) withDoctor(checks []doctor.Check) Model {
 	m.doctorChecks, m.doctorAt = checks, m.deps.Now()
-	_, text := doctor.Summary(checks)
-	m.pane.SetContent(text)
-	m.pane.GotoTop()
-	m.mode = modeDoctor
 	m.toast = ""
-	return m
+	return m.openPane(modeDoctor)
 }
 
 func (m Model) selectedName() string {

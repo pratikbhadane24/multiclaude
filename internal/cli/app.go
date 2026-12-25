@@ -38,6 +38,8 @@ type App struct {
 	// StartProc starts claude under the auto-switch supervisor; nil uses a
 	// real process on the terminal.
 	StartProc func(bin string, args, env []string) (autoswitch.Proc, error)
+	// ShareSend runs a usage exchange on a worker; nil uses SSH.
+	ShareSend func(ctx context.Context, host string, in []byte) ([]byte, error)
 }
 
 func (a *App) errorf(format string, args ...any) int {

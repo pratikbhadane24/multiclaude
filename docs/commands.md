@@ -10,7 +10,7 @@
 | `ccm best [claude args]` | Run on the [best account](auto-switch.md#how-the-account-is-chosen) (weekly quota expiring soonest first); prints the pick to stderr. Exit 2 if all are limited. |
 | `ccm use <name>` | Print shell code that switches this shell to the account (needs the `shell-init` wrapper). Sets `CCM_ACCOUNT`. |
 | `ccm continue [--from a] [--to b] [--session id]` | Resume this folder's latest chat on another account. `--from` defaults to `$CCM_ACCOUNT`, else the most limited; `--to` to the account with most headroom. Never picks a chat that is still open in another window (exit 1 if that is the only one; pass `--session`). The `--to` account must be a different login than `--from`. Exit 2 if none free, 1 if no chat. |
-| `ccm status [--json] [--all] [--refresh] [--watch [d]]` | Per-account 5h/7d used, left, reset; `TODAY TOK`; `STATE`; plus an `ALL` row. `--watch` default `30s`. `--all` also lists accounts that share a login as separate rows (`same as <name>`). `--json` and `--watch` cannot be combined. `--refresh` reads usage now instead of reusing a result under 3 minutes old. `--refresh-cache` updates the status-line cache. |
+| `ccm status [--json] [--all] [--refresh] [--watch [d]]` | Per-account 5h/7d used, left, reset; `TODAY TOK`; `STATE`; plus an `ALL` row. `--watch` default `30s`. `--all` also lists accounts that share a login as separate rows (`same as <name>`). `--json` and `--watch` cannot be combined. `--refresh` reads usage now instead of reusing a recent result (3 to 13 minutes). `--refresh-cache` updates the status-line cache. |
 | `ccm statusline [install\|uninstall]` | Install or remove the status line segment. Without a subcommand it is the status line itself (reads Claude's JSON on stdin, optional `--wrap "<cmd>"`). |
 | `ccm config show` | Show default and per-account args (`~/.claude-accounts/config.json`, mode 0600). |
 | `ccm config set default-args <args...>` | Args for every launch. Everything after the key is taken verbatim, including `--flags`. |
@@ -25,14 +25,16 @@
 | `ccm worker list` | Workers and their accounts. |
 | `ccm sync` | Link shared items, merge account history, copy MCP servers into every account. |
 | `ccm t3-sync` | Add or update one `claude-<account>` instance per account and sync `launchArgs`. Backs up T3 settings; restart T3 after. |
+| `ccm chats [--all] [--dry-run]` | Tidy the `/resume` list (see [Copied chats](accounts.md#copied-chats)): archive originals replaced by a copy on another account, unused copies and chats without a message, and name chats whose title says nothing. Default: this folder; `--all`: every folder. Also runs on its own before and after every launch, and after each account switch. |
+| `ccm chats restore [--all]` | Move archived chats back into history. |
 | `ccm doctor [--fix] [--worker]` | Check (and repair) the setup. Exit 0 only if nothing fails or warns. `--worker` skips main's login (used by worker setup). |
-| `ccm remove <name> [--purge]` | Unregister (and optionally delete). |
+| `ccm remove <name> [--purge] [--yes]` | Unregister here and on every worker that has it (and optionally delete). |
 | `ccm shell-init zsh [--worker]` | Print the zsh wrapper and PATH line for `~/.zshrc`. `--worker` also defines `claude()` to run the launcher. |
 | `ccm install` | Install the launcher and the `ccm` link. |
 | `ccm version` (`--version`, `-v`) | Print the multiclaude version. |
 | `ccm help` | Usage text. |
 
-Account names are `[a-z0-9-]{1,32}` and cannot be a reserved name: `main add login list run best use status sync t3-sync doctor remove shell-init help install bin browser config`, plus the other command names (`continue`, `statusline`, `dash`, `version`, `worker`).
+Account names are `[a-z0-9-]{1,32}` and cannot be a reserved name: `main add login list run best use status sync t3-sync doctor remove shell-init help install bin browser config`, plus the other command names (`continue`, `statusline`, `dash`, `version`, `worker`, `chats`).
 
 ## Exit codes
 

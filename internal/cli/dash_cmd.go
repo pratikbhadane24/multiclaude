@@ -49,6 +49,7 @@ func (a *App) cmdDash(ctx context.Context, args []string) int {
 	// SIGINT must not end the dashboard while a child (claude, login) owns the
 	// terminal: Bubble Tea handles signals itself, so detach from ctx's cancel.
 	ctx = context.WithoutCancel(ctx)
+	defer a.keepSharing(ctx)()
 	deps := a.dashDeps()
 	if os.Getenv(demoEnv) == "1" {
 		deps = dashboard.Demo(deps)
@@ -92,11 +93,11 @@ func (a *App) dashCollect(ctx context.Context, opts dashboard.CollectOptions) da
 	if err != nil {
 		return dashboard.Snapshot{Err: err}
 	}
-	cf := a.cachedFetch(opts.Force)
+	cf := a.cachedFetch(opts.Force).Polling()
 	deps := a.statusDeps(accts, cf)
 	deps.ShowDuplicates = opts.ShowDuplicates
 	rows, combined := status.Collect(ctx, deps)
-	cacheErr := errors.Join(cf.Err(), status.WriteCache(a.Paths, rows, combined, a.Now()))
+	cacheErr := errors.Join(cf.Err(), status.WriteCache(a.Paths, rows, combined, a.Now()), a.shareFetched(cf))
 	cfg, _ := config.Load(a.Paths) // a broken config shows no badge; launches report it
 	return dashboard.Snapshot{Rows: rows, Combined: combined, Accounts: accts,
 		Today: combined.Today, TodayErr: combined.TodayErr, CacheErr: cacheErr, AutoSwitch: cfg.AutoSwitch}

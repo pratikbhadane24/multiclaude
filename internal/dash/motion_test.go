@@ -2,6 +2,7 @@ package dash
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -131,7 +132,7 @@ func TestWindowKeepsSelectionVisible(t *testing.T) {
 	for _, c := range []struct{ n, sel, size, lo, hi int }{
 		{3, 2, 5, 0, 3}, {10, 0, 4, 0, 4}, {10, 6, 4, 3, 7}, {10, 9, 4, 6, 10},
 	} {
-		if lo, hi := window(c.n, c.sel, c.size); lo != c.lo || hi != c.hi {
+		if lo, hi := window(slices.Repeat([]int{1}, c.n), c.sel, c.size); lo != c.lo || hi != c.hi {
 			t.Errorf("window(%d,%d,%d)=%d,%d want %d,%d", c.n, c.sel, c.size, lo, hi, c.lo, c.hi)
 		}
 	}

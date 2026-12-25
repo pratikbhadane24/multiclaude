@@ -10,6 +10,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/pratikbhadane24/multiclaude/internal/registry"
+	"github.com/pratikbhadane24/multiclaude/internal/usageshare"
 	"github.com/pratikbhadane24/multiclaude/internal/worker"
 )
 
@@ -178,7 +179,11 @@ func (a *App) saveWorker(w worker.Worker) error {
 	if err != nil {
 		return err
 	}
-	return worker.Save(a.Paths, worker.With(ws, w))
+	if err := worker.Save(a.Paths, worker.With(ws, w)); err != nil {
+		return err
+	}
+	// Its ccm is new now: share usage with it again at once.
+	return usageshare.Forget(a.Paths, w.Name)
 }
 
 func (a *App) workerStatus(ctx context.Context, args []string) int {
@@ -225,6 +230,7 @@ func (a *App) printHealth(ws []worker.Worker, hs []worker.Health) int {
 	if err := tw.Flush(); err != nil {
 		return a.errorf("write status: %v", err)
 	}
+	a.printSharing(ws)
 	return ExitOK
 }
 

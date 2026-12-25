@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pratikbhadane24/multiclaude/internal/consts"
 	"github.com/pratikbhadane24/multiclaude/internal/status"
 )
 
@@ -135,7 +136,7 @@ func TestLimitViaRateLimitEventSwitchesAccount(t *testing.T) {
 	c.say(t, rejected(reset, "five_hour"))
 	c.say(t, assistErr("rate_limit", limitText))
 	c.say(t, errResult(limitText))
-	c2 := expectReplacement(t, h, "", "switched from work to main")
+	c2 := expectReplacement(t, h, "", consts.ResumePrompt)
 	if sigs := c.signals(); len(sigs) == 0 || sigs[0] != syscall.SIGTERM {
 		t.Fatalf("old child signals %v", sigs)
 	}
@@ -159,7 +160,7 @@ func TestLimitViaResultTextSwitchesAccount(t *testing.T) {
 	c := h.run(streamArgs, workEnv, nil)
 	startTurn(t, h, c)
 	c.say(t, errResult("API Error: Request rejected (429) · This request would exceed your account's rate limit"))
-	c2 := expectReplacement(t, h, "/acc/alt", "switched from work to alt")
+	c2 := expectReplacement(t, h, "/acc/alt", consts.ResumePrompt)
 	finishOnReplacement(t, h, c2)
 	marks := h.getMarks()
 	if len(marks) != 1 || !marks[0].limit.ResetsAt.Equal(t0.Add(defaultLimitHold)) {
@@ -239,7 +240,7 @@ func TestCredentialEnvIsStripped(t *testing.T) {
 	}
 	startTurn(t, h, c)
 	c.say(t, errResult(limitText))
-	c2 := expectReplacement(t, h, "", "switched from work to main")
+	c2 := expectReplacement(t, h, "", consts.ResumePrompt)
 	if _, has := c2.envValue("ANTHROPIC_API_KEY"); has {
 		t.Fatalf("replacement env %q", c2.env)
 	}
@@ -269,7 +270,7 @@ func TestReplacementInitWithNewSessionIDIsForwarded(t *testing.T) {
 	c := h.run(streamArgs, workEnv, nil)
 	startTurn(t, h, c)
 	c.say(t, errResult(limitText))
-	c2 := expectReplacement(t, h, "", "switched from work to main")
+	c2 := expectReplacement(t, h, "", consts.ResumePrompt)
 	c2.say(t, initResp)
 	other := strings.Replace(sysInit, "S1", "S2", 1)
 	c2.say(t, other)

@@ -177,6 +177,8 @@ type harness struct {
 	done     chan int
 	mu       sync.Mutex
 	marks    []mark
+	refused  []string
+	unpaid   []string
 	cache    status.Cache
 	accts    []registry.Account
 	stderr   *syncBuffer
@@ -227,6 +229,18 @@ func (h *harness) deps(stdin io.Reader, stdout io.Writer) Deps {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			h.marks = append(h.marks, mark{a, l})
+			return nil
+		},
+		MarkPaymentDue: func(a string, _ time.Time) error {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			h.unpaid = append(h.unpaid, a)
+			return nil
+		},
+		MarkLoggedOut: func(a string) error {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			h.refused = append(h.refused, a)
 			return nil
 		},
 	}
@@ -332,6 +346,12 @@ func (h *harness) getMarks() []mark {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return append([]mark(nil), h.marks...)
+}
+
+func (h *harness) getRefused() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.refused...)
 }
 
 func (h *harness) setCache(c status.Cache) {

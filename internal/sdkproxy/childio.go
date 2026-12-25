@@ -5,6 +5,8 @@ import (
 	"io"
 	"sync"
 	"time"
+
+	"github.com/pratikbhadane24/multiclaude/internal/status"
 )
 
 const (
@@ -29,6 +31,12 @@ type evOut struct {
 
 // evExit is a child's exit, sent after its stdout is drained.
 type evExit struct{ gen, code int }
+
+// evPick is the outcome of a confirmed account pick; seq tells picks apart.
+type evPick struct {
+	seq    int
+	choice status.SwitchChoice
+}
 
 // running is one started child with its stdin writer goroutine.
 type running struct {

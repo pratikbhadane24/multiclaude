@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -12,10 +13,24 @@ import (
 	"github.com/pratikbhadane24/multiclaude/internal/paths"
 	"github.com/pratikbhadane24/multiclaude/internal/sdkproxy"
 	"github.com/pratikbhadane24/multiclaude/internal/shim"
+	"github.com/pratikbhadane24/multiclaude/internal/usageshare"
 )
 
 // exitCannotStart is the shell's "command not found" status.
 const exitCannotStart = 127
+
+type superviseFunc func(args, env []string, prepare func(dir string)) (int, bool)
+
+// sharingUsage makes supervise share usage with the workers while it runs
+// claude (SDK and T3 sessions have no status line or dashboard to do it).
+func sharingUsage(p paths.Paths, supervise superviseFunc) superviseFunc {
+	return func(args, env []string, prepare func(dir string)) (int, bool) {
+		ctx, stop := context.WithCancel(context.Background())
+		defer stop()
+		go usageshare.NewHub(p).Keep(ctx)
+		return supervise(args, env, prepare)
+	}
+}
 
 func main() {
 	home, err := os.UserHomeDir()
@@ -30,7 +45,7 @@ func main() {
 		Stderr:    os.Stderr,
 		Inspect:   links.Inspect,
 		Self:      os.Executable,
-		Supervise: sdkproxy.Supervisor(p, os.Stderr),
+		Supervise: sharingUsage(p, sdkproxy.Supervisor(p, os.Stderr)),
 		Exit:      os.Exit,
 	}
 	err = shim.Main(os.Args[1:], os.Environ(), deps)

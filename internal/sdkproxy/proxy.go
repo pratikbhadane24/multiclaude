@@ -28,9 +28,12 @@ import (
 )
 
 const (
-	claudeArgv0     = "claude"
-	logPrefix       = "ccm: "
-	maxSwitches     = 10
+	claudeArgv0 = "claude"
+	logPrefix   = "ccm: "
+	maxSwitches = 10
+	// progressRun is how long after the last switch a session counts as
+	// making progress: its switch count then starts again.
+	progressRun     = 10 * time.Minute
 	minSwitchGap    = 30 * time.Second
 	killDelay       = 5 * time.Second
 	pollInterval    = time.Minute
@@ -50,6 +53,13 @@ type Deps struct {
 	Accounts    func() ([]registry.Account, error)
 	ReadCache   func() (status.Cache, error)
 	MarkLimited func(account string, l Limit) error
+	// MarkLoggedOut records that account's login was refused.
+	MarkLoggedOut func(account string) error
+	// MarkPaymentDue records that account is unpaid, until then.
+	MarkPaymentDue func(account string, until time.Time) error
+	// Confirm picks the account to continue on after checking it with a usage
+	// fetch. It runs off the loop, so it may take seconds. nil trusts the cache.
+	Confirm func(accts []registry.Account, h status.Holds) status.SwitchChoice
 	// ResumePrompt, when set, replaces the built-in resume prompt verbatim.
 	ResumePrompt string
 	// Prepare readies a non-main account directory (MCP sync); may be nil.
@@ -99,13 +109,16 @@ type session struct {
 	held        [][]byte
 	cutOff      bool     // the oldest outstanding turn was cut off by the limit
 	withheld    [][]byte // the cut-off turn's limit lines, kept until it resumes or is interrupted
-	avoid       map[string]time.Time
+	holds       status.Holds
 	switches    int
 	lastSwitch  time.Time
 	gaveUp      bool
 	waitLogged  bool
 	waitedReset bool
-	limitedFrom string
+	limitedFrom string // the account that last hit a limit
+	leftReason  string // why the last child was stopped, for the log
+	moved       bool   // ccm chose the current account, not the user
+	pickSeq     int
 }
 
 // Run proxies one SDK session through supervised claude children and
@@ -115,7 +128,7 @@ func Run(args, env []string, d Deps) int {
 	s := &session{
 		d: d, args: args, env: env, baseEnv: env,
 		events: make(chan event), quit: make(chan struct{}),
-		replay: map[string][]byte{}, swallow: map[string]bool{}, avoid: map[string]time.Time{},
+		replay: map[string][]byte{}, swallow: map[string]bool{},
 		ctrl: newCtrlTracker(),
 	}
 	defer close(s.quit)
@@ -164,6 +177,10 @@ func (s *session) handle(e event) (int, bool) {
 	case evOut:
 		if ev.gen == s.gen {
 			s.onChildLine(ev.line)
+		}
+	case evPick:
+		if ev.seq == s.pickSeq && s.phase == phaseWaiting {
+			return s.settle(ev.choice, s.d.Clock.Now())
 		}
 	case evExit:
 		if ev.gen == s.gen {

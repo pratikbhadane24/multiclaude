@@ -14,6 +14,7 @@ import (
 
 	"github.com/pratikbhadane24/multiclaude/internal/autoswitch"
 	"github.com/pratikbhadane24/multiclaude/internal/config"
+	"github.com/pratikbhadane24/multiclaude/internal/consts"
 	dashboard "github.com/pratikbhadane24/multiclaude/internal/dash"
 	"github.com/pratikbhadane24/multiclaude/internal/handoff"
 	"github.com/pratikbhadane24/multiclaude/internal/status"
@@ -237,7 +238,7 @@ func TestAutoSwitchLimitResumesOnNextAccount(t *testing.T) {
 	}
 	id := flagValue(rec.calls[0].args, "--session-id")
 	second := rec.calls[1]
-	want := []string{"--d", "--resume", id, autoswitch.BuildResumePrompt("work", "main", false, "")}
+	want := []string{"--d", "--resume", id, consts.ResumePrompt}
 	if !slices.Equal(second.args, want) || envHasKey(second.env, "CLAUDE_CONFIG_DIR") {
 		t.Fatalf("relaunch args=%q env=%v", second.args, second.env)
 	}

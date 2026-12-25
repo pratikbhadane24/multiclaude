@@ -10,6 +10,8 @@ import (
 
 	"github.com/pratikbhadane24/multiclaude/internal/keychain"
 	"github.com/pratikbhadane24/multiclaude/internal/registry"
+	"github.com/pratikbhadane24/multiclaude/internal/run"
+	"github.com/pratikbhadane24/multiclaude/internal/worker"
 )
 
 func loadAccts(t *testing.T, e *cliEnv) []registry.Account {
@@ -111,5 +113,87 @@ func TestRemoveUnknownAccount(t *testing.T) {
 	e := newCLI(t, "y\n")
 	if code := e.main("remove", "nope"); code != ExitError || !strings.Contains(e.err.String(), "unknown account") {
 		t.Fatalf("code=%d err=%s", code, e.err)
+	}
+}
+
+// withWorker registers one worker that lists accounts, and answers its ssh
+// `ccm list --json` with listJSON; remove scripts exit removeCode.
+func withWorker(t *testing.T, e *cliEnv, accounts []string, listJSON string, removeCode int) {
+	t.Helper()
+	ws := []worker.Worker{{Name: "w1", SSHHost: "w1", Accounts: accounts}}
+	if err := worker.Save(e.p, ws); err != nil {
+		t.Fatal(err)
+	}
+	base := e.fake.Respond
+	e.fake.Respond = func(c run.Call) (run.Result, error) {
+		if c.Name != "ssh" {
+			return base(c)
+		}
+		script := strings.Join(c.Args, " ")
+		switch {
+		case strings.Contains(script, "list --json"):
+			return run.Result{Stdout: listJSON}, nil
+		case strings.Contains(script, " remove "):
+			return run.Result{Code: removeCode, Stderr: "remote failed"}, nil
+		}
+		return run.Result{}, nil
+	}
+}
+
+func sshScripts(e *cliEnv) []string {
+	var out []string
+	for _, c := range e.callsTo("ssh") {
+		out = append(out, strings.Join(c.Args, " "))
+	}
+	return out
+}
+
+func TestRemoveAlsoRemovesOnWorkers(t *testing.T) {
+	e := newCLI(t, "y\n")
+	withWorker(t, e, []string{"work", "other"}, `[{"name":"work","loggedIn":true}]`, 0)
+
+	code := e.main("remove", "work", "--purge")
+
+	if code != ExitOK {
+		t.Fatalf("code=%d err=%s", code, e.err)
+	}
+	scripts := sshScripts(e)
+	if len(scripts) != 2 || !strings.Contains(scripts[1], "remove") || !strings.Contains(scripts[1], "--purge") {
+		t.Fatalf("ssh scripts = %v", scripts)
+	}
+	ws, err := worker.Load(e.p)
+	if err != nil || !reflect.DeepEqual(ws[0].Accounts, []string{"other"}) {
+		t.Fatalf("workers = %+v err=%v", ws, err)
+	}
+	if !strings.Contains(e.out.String(), "w1") {
+		t.Fatalf("no worker report: %s", e.out)
+	}
+}
+
+func TestRemoveYesSkipsPrompt(t *testing.T) {
+	e := newCLI(t, "")
+
+	code := e.main("remove", "work", "--yes")
+
+	if code != ExitOK || strings.Contains(e.out.String(), "[y/N]") {
+		t.Fatalf("code=%d out=%s err=%s", code, e.out, e.err)
+	}
+}
+
+func TestRemoveWorkerFailureIsReportedButHubRemoved(t *testing.T) {
+	e := newCLI(t, "y\n")
+	withWorker(t, e, []string{"work"}, `[{"name":"work"}]`, 1)
+
+	code := e.main("remove", "work")
+
+	if code != ExitError || !strings.Contains(e.err.String(), "w1") {
+		t.Fatalf("code=%d err=%s", code, e.err)
+	}
+	if _, ok := registry.Find(loadAccts(t, e), "work"); ok {
+		t.Fatal("hub account should be removed even when a worker fails")
+	}
+	ws, _ := worker.Load(e.p)
+	if !reflect.DeepEqual(ws[0].Accounts, []string{"work"}) {
+		t.Fatalf("failed worker must keep the account listed: %+v", ws)
 	}
 }

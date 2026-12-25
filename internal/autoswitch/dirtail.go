@@ -50,7 +50,7 @@ func NewDirTail(dir, id string, since time.Time, owner Owner) *DirTail {
 }
 
 // Follow polls every poll until ctx ends, calling onLimit for each new
-// usage-limit line (tagged with its session id). Lines stamped before
+// usage-limit or refused-login line (tagged with its session id). Lines stamped before
 // launch (history copied into a new file) are skipped.
 func (d *DirTail) Follow(ctx context.Context, poll time.Duration, onLimit func(Limit)) {
 	ticker := time.NewTicker(poll)
@@ -74,6 +74,9 @@ func (d *DirTail) Session() string { return d.cur }
 func (d *DirTail) emit(onLimit func(Limit)) {
 	for _, line := range d.tail.readLines() {
 		l, ok := DetectLimit(line)
+		if !ok {
+			l, ok = DetectRefused(line)
+		}
 		if !ok || (!l.At.IsZero() && l.At.Before(d.since)) {
 			continue
 		}

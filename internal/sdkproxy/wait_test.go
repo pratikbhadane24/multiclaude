@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pratikbhadane24/multiclaude/internal/consts"
 	"github.com/pratikbhadane24/multiclaude/internal/registry"
 	"github.com/pratikbhadane24/multiclaude/internal/status"
 )
@@ -36,7 +37,7 @@ func TestNoFreeAccountWaitsForResetThenSwitches(t *testing.T) {
 	h.clock.Advance(pollInterval) // t0+180s
 	h.waitTimer(30 * time.Second)
 	h.clock.Advance(30 * time.Second) // t0+210s
-	c2 := expectReplacement(t, h, "/acc/alt", "switched from work to alt")
+	c2 := expectReplacement(t, h, "/acc/alt", consts.ResumePrompt)
 	if got := c2.read(t); got != queued+"\n" {
 		t.Fatalf("queued line %q", got)
 	}
@@ -45,7 +46,7 @@ func TestNoFreeAccountWaitsForResetThenSwitches(t *testing.T) {
 	}
 }
 
-func TestWaitOnSameAccountUsesResetPrompt(t *testing.T) {
+func TestWaitOnSameAccountResumesThere(t *testing.T) {
 	h := newHarness(t)
 	h.accts = []registry.Account{{Name: "work", Dir: "/acc/work"}}
 	c := h.run(streamArgs, workEnv, nil)
@@ -56,7 +57,7 @@ func TestWaitOnSameAccountUsesResetPrompt(t *testing.T) {
 	h.clock.Advance(pollInterval)
 	h.waitTimer(30 * time.Second)
 	h.clock.Advance(30 * time.Second)
-	expectReplacement(t, h, "/acc/work", "The limit has now reset")
+	expectReplacement(t, h, "/acc/work", consts.ResumePrompt)
 }
 
 func TestStdinClosedWhileWaitingDeliversThenExits(t *testing.T) {
@@ -76,7 +77,7 @@ func TestStdinClosedWhileWaitingDeliversThenExits(t *testing.T) {
 	h.clock.Advance(pollInterval)
 	h.waitTimer(30 * time.Second)
 	h.clock.Advance(30 * time.Second)
-	c2 := expectReplacement(t, h, "/acc/work", "The limit has now reset")
+	c2 := expectReplacement(t, h, "/acc/work", consts.ResumePrompt)
 	select {
 	case _, ok := <-c2.in:
 		if ok {
@@ -115,13 +116,13 @@ func TestSecondSwitchWithin30sIsDelayed(t *testing.T) {
 	c := h.run(streamArgs, workEnv, nil)
 	startTurn(t, h, c)
 	c.say(t, errResult(limitText))
-	c2 := expectReplacement(t, h, "", "switched from work to main")
+	c2 := expectReplacement(t, h, "", consts.ResumePrompt)
 	c2.say(t, initResp)
 	c2.say(t, errResult(limitText))
 	h.waitTimer(minSwitchGap)
 	h.noChild()
 	h.clock.Advance(minSwitchGap)
-	expectReplacement(t, h, "/acc/alt", "switched from main to alt")
+	expectReplacement(t, h, "/acc/alt", consts.ResumePrompt)
 }
 
 func TestGivesUpAfterMaxSwitches(t *testing.T) {
@@ -161,7 +162,7 @@ func TestGivesUpAfterMaxSwitches(t *testing.T) {
 	c.say(t, errResult(limitText))
 	h.waitTimer(minSwitchGap)
 	h.clock.Advance(minSwitchGap)
-	expectReplacement(t, h, "/acc/work", "The limit has now reset")
+	expectReplacement(t, h, "/acc/work", consts.ResumePrompt)
 }
 
 func TestSwitchCounterResetsAfterSuccessfulTurn(t *testing.T) {
@@ -178,7 +179,7 @@ func TestSwitchCounterResetsAfterSuccessfulTurn(t *testing.T) {
 		h.clock.Advance(minSwitchGap)
 		c.say(t, ev)
 		c.say(t, errResult(limitText))
-		c = expectReplacement(t, h, "/acc/work", "The limit has now reset")
+		c = expectReplacement(t, h, "/acc/work", consts.ResumePrompt)
 		c.say(t, resultOK)
 		if got := h.out(); got != resultOK+"\n" {
 			t.Fatalf("switch %d: sdk got %q", i, got)
